@@ -50,7 +50,30 @@ export function openDb(file = config.dbFile) {
   CREATE TABLE IF NOT EXISTS activity (
     id INTEGER PRIMARY KEY AUTOINCREMENT, brand_id TEXT, user_id TEXT, kind TEXT NOT NULL,
     detail TEXT, at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')));
+  CREATE TABLE IF NOT EXISTS brand_members (
+    brand_id TEXT NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    role TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    PRIMARY KEY (brand_id, user_id));
+  CREATE TABLE IF NOT EXISTS invites (
+    id TEXT PRIMARY KEY, token_hash TEXT UNIQUE NOT NULL, brand_id TEXT NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
+    role TEXT NOT NULL, email TEXT, created_by TEXT, expires_at TEXT NOT NULL, accepted_by TEXT, accepted_at TEXT,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')));
+  CREATE TABLE IF NOT EXISTS oauth_states (
+    state_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, brand_id TEXT NOT NULL, network TEXT NOT NULL,
+    verifier TEXT NOT NULL, sandbox INTEGER NOT NULL DEFAULT 0, expires_at TEXT NOT NULL);
   `);
+  // Additive migrations for databases created by v0.1.
+  const cols = (t) => db.prepare(`PRAGMA table_info(${t})`).all().map((c) => c.name);
+  const addCol = (t, def) => { if (!cols(t).includes(def.split(' ')[0])) db.exec(`ALTER TABLE ${t} ADD COLUMN ${def}`); };
+  addCol('posts', 'requested_action TEXT');
+  addCol('posts', 'review_note TEXT');
+  addCol('posts', 'reviewed_by TEXT');
+  addCol('accounts', 'token_expires_at TEXT');
+  addCol('accounts', 'auth_type TEXT');
+  addCol('activity', 'user_name TEXT');
+  // Every brand owner becomes an 'owner' member.
+  db.exec(`INSERT OR IGNORE INTO brand_members(brand_id, user_id, role) SELECT id, user_id, 'owner' FROM brands`);
   return db;
 }
 

@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { providers } from './providers/index.js';
 import { publicMediaUrl } from './providers/meta.js';
-import { decrypt } from './crypto.js';
+import { freshCreds } from './creds.js';
 import { config } from './config.js';
 import { nowIso } from './db.js';
 
@@ -44,7 +44,7 @@ export function createScheduler(db, log = console) {
     const p = providers[acct?.network];
     try {
       if (!acct || !p) throw Object.assign(new Error('Account or network no longer available'), { retryable: false });
-      const creds = decrypt(acct.credentials_enc);
+      const creds = await freshCreds(db, acct.id);
       const media = loadMedia(JSON.parse(post.media_ids));
       const text = t.body_override ?? post.body;
       const r = await p.publish({ creds, text, media, idempotencyKey: t.id });
@@ -100,7 +100,7 @@ export function createScheduler(db, log = console) {
       const stale = targets.filter((t) => !t.metrics_at || Date.now() - Date.parse(t.metrics_at) >= minAgeMs);
       if (a.network === 'x' && !stale.length && !force) continue;
       try {
-        const r = await p.metrics({ creds: decrypt(a.credentials_enc), remoteIds: stale.map((t) => t.remote_id) });
+        const r = await p.metrics({ creds: await freshCreds(db, a.id), remoteIds: stale.map((t) => t.remote_id) });
         const at = nowIso();
         for (const t of stale) {
           const m = r.posts[t.remote_id];

@@ -23,7 +23,7 @@ const netInfo = (id) => S.networks.find((n) => n.id === id) || S.planned.find((n
 const netBadge = (id) => h('span', { class: 'net', style: `background:${netInfo(id).color || '#888'}`, title: netInfo(id).name }, INITIAL[id] || id[0].toUpperCase());
 const avatar = (a, sz = 34) => h('span', { class: 'avatar' }, a.avatar ? h('img', { src: a.avatar, alt: '', referrerpolicy: 'no-referrer', style: `width:${sz}px;height:${sz}px` }) : h('span', { class: 'av', style: `width:${sz}px;height:${sz}px;font-size:${Math.round(sz/2.6)}px;background:${netInfo(a.network).color}` }, (a.display_name || a.handle || '?')[0].toUpperCase()), netBadge(a.network));
 const safeUrl = (u) => (/^https?:\/\//i.test(u || '') ? u : null);
-const pill = (st) => h('span', { class: `pill st-${st}` }, st);
+const pill = (st) => h('span', { class: `pill st-${st}` }, st === 'pending_approval' ? 'needs approval' : st);
 const fmtDT = (iso) => iso ? new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '—';
 const fmtN = (n) => n == null ? '—' : Intl.NumberFormat(undefined, { notation: n > 9999 ? 'compact' : 'standard' }).format(n);
 function toast(msg, bad) { const t = h('div', { class: 'toast' + (bad ? ' bad' : '') }, msg); document.getElementById('toasts').append(t); setTimeout(() => t.remove(), bad ? 7000 : 3500); }
@@ -46,11 +46,23 @@ async function api(method, path, body, opts = {}) {
   return data;
 }
 const B = (p = '') => `/api/brands/${S.brand.id}${p}`;
+const ROLES = ['viewer', 'contributor', 'editor', 'admin', 'owner'];
+const can = (min) => ROLES.indexOf(S.brand?.role) >= ROLES.indexOf(min);
+const ROLE_HELP = { owner: 'Everything, including deleting the brand and managing admins.', admin: 'Connect accounts, manage the team, queue and brand settings, plus everything editors do.',
+  editor: 'Write, schedule, publish and approve posts. Cannot connect accounts or manage the team.', contributor: 'Write posts and submit them for approval. Cannot publish on their own.', viewer: 'Read-only: calendar, posts and analytics.' };
 
 // ---------- boot ----------
 async function boot() {
   const nets = await api('GET', '/api/networks'); S.networks = nets.networks; S.planned = nets.planned;
-  try { S.me = await api('GET', '/api/me'); } catch { return renderAuth(); }
+  const inviteToken = location.hash.match(/^#\/invite\/([\w-]+)/)?.[1];
+  if (inviteToken) S.invite = { token: inviteToken, ...(await api('GET', `/api/invites/${inviteToken}`).catch((e) => ({ error: e.message }))) };
+  try { S.me = await api('GET', '/api/me'); } catch { return renderAuth(S.invite && !S.invite.error ? 'signup' : 'login'); }
+  if (S.invite) {
+    const inv = S.invite; S.invite = null;
+    if (inv.error) toast(inv.error, true);
+    else { await api('POST', `/api/invites/${inv.token}/accept`, {}); S.me = await api('GET', '/api/me'); localStorage.setItem('mc_brand', S.me.brands.find((b) => b.name === inv.brand)?.id || ''); toast(`You joined ${inv.brand} as ${inv.role}`); }
+    location.hash = '#/planner';
+  }
   const saved = localStorage.getItem('mc_brand');
   S.brand = S.me.brands.find((b) => b.id === saved) || S.me.brands[0];
   await loadAccounts();
@@ -69,13 +81,16 @@ function renderAuth(mode = 'login') {
   const submit = async (e) => {
     e.preventDefault(); err.textContent = '';
     try {
-      await api('POST', `/api/auth/${mode}`, mode === 'login' ? { email: email.value, password: pw.value } : { email: email.value, password: pw.value, name: name.value });
+      await api('POST', `/api/auth/${mode}`, mode === 'login' ? { email: email.value, password: pw.value } : { email: email.value, password: pw.value, name: name.value, invite: S.invite?.token });
+      if (mode === 'signup' && S.invite) { toast(`You joined ${S.invite.brand} as ${S.invite.role}`); S.invite = null; location.hash = '#/planner'; }
       boot();
     } catch (x) { err.textContent = x.message; }
   };
   $app.replaceChildren(h('div', { class: 'auth' }, h('form', { class: 'card', onsubmit: submit },
     h('div', { class: 'logo', style: 'color:var(--ink);margin:0' }, h('img', { src: '/favicon.svg', alt: '' }), 'Metricook'),
-    h('h1', {}, mode === 'login' ? 'Welcome back' : 'Create your workspace'),
+    S.invite && !S.invite.error && h('div', { class: 'card', style: 'background:var(--accent-2);border-color:#c7c0ff;margin:8px 0' }, `You're invited to join `, h('b', {}, S.invite.brand), ` as `, h('b', {}, S.invite.role), '. ', mode === 'login' ? 'Sign in to accept.' : 'Create your account to accept.'),
+    S.invite?.error && h('div', { class: 'err' }, S.invite.error),
+    h('h1', {}, mode === 'login' ? 'Welcome back' : S.invite ? 'Join your team' : 'Create your workspace'),
     h('p', { class: 'muted' }, 'Plan, publish and measure every social account from one calendar.'),
     mode === 'signup' && [h('label', {}, 'Name'), name],
     h('label', {}, 'Email'), email, h('label', {}, 'Password'), pw,
@@ -89,7 +104,7 @@ function renderAuth(mode = 'login') {
 
 // ---------- shell ----------
 function render() {
-  const nav = [['planner', '🗓', 'Planner'], ['posts', '📝', 'Posts'], ['analytics', '📈', 'Analytics'], ['accounts', '🔗', 'Accounts'], ['settings', '⚙️', 'Settings']];
+  const nav = [['planner', '🗓', 'Planner'], ['posts', '📝', 'Posts'], ['analytics', '📈', 'Analytics'], ['accounts', '🔗', 'Accounts'], ['team', '👥', 'Team'], ['settings', '⚙️', 'Settings']];
   const main = h('main', { class: 'main' });
   $app.replaceChildren(h('div', { class: 'layout' },
     h('aside', { class: 'side' },
@@ -98,13 +113,13 @@ function render() {
         if (e.target.value === '__new') { const n = prompt('Brand name'); if (n) { const b = await api('POST', '/api/brands', { name: n, tz: Intl.DateTimeFormat().resolvedOptions().timeZone }); S.me.brands.push(b); S.brand = b; } }
         else S.brand = S.me.brands.find((b) => b.id === e.target.value);
         localStorage.setItem('mc_brand', S.brand.id); await loadAccounts(); render();
-      } }, S.me.brands.map((b) => h('option', { value: b.id, selected: b.id === S.brand.id }, b.name)), h('option', { value: '__new' }, '+ New brand')),
-      h('button', { class: 'btn primary', style: 'margin:10px 0;justify-content:center', onclick: () => openComposer() }, '+ Create post'),
+      } }, S.me.brands.map((b) => h('option', { value: b.id, selected: b.id === S.brand.id }, `${b.name}${b.role !== 'owner' ? ` (${b.role})` : ''}`)), h('option', { value: '__new' }, '+ New brand')),
+      can('contributor') ? h('button', { class: 'btn primary', style: 'margin:10px 0;justify-content:center', onclick: () => openComposer() }, '+ Create post') : h('div', { class: 'small', style: 'margin:10px 6px' }, 'View-only access'),
       h('nav', { class: 'nav' }, nav.map(([id, ic, label]) => h('a', { href: `#/${id}`, class: S.view === id ? 'on' : '' }, ic, ' ', label))),
       h('div', { class: 'grow' }),
       h('div', { class: 'me' }, S.me.user.email, h('br'), h('a', { href: '#', style: 'color:#8e91b0', onclick: async (e) => { e.preventDefault(); await api('POST', '/api/auth/logout', {}); S.me = null; renderAuth(); } }, 'Sign out'))),
     main));
-  const views = { planner: viewPlanner, posts: viewPosts, analytics: viewAnalytics, accounts: viewAccounts, settings: viewSettings };
+  const views = { planner: viewPlanner, posts: viewPosts, analytics: viewAnalytics, accounts: viewAccounts, team: viewTeam, settings: viewSettings };
   (views[S.view] || viewPlanner)(main).catch((e) => { main.append(h('div', { class: 'card err' }, e.message)); });
 }
 
@@ -153,34 +168,39 @@ async function viewPlanner(main) {
 // ---------- posts list ----------
 async function viewPosts(main) {
   const tab = new URLSearchParams(location.hash.split('?')[1]).get('s') || 'scheduled';
-  const map = { scheduled: 'scheduled,publishing', drafts: 'draft', published: 'published,partial', failed: 'failed,partial' };
+  const approvals = (await api('GET', B('/posts?status=pending_approval'))).length;
+  const map = { approval: 'pending_approval', scheduled: 'scheduled,publishing', drafts: 'draft', published: 'published,partial', failed: 'failed,partial' };
+  const tabLabel = { approval: `Needs approval${approvals ? ` (${approvals})` : ''}` };
   const [posts, activity] = await Promise.all([api('GET', B(`/posts?status=${map[tab]}`)), api('GET', B('/activity'))]);
   if (tab === 'scheduled') posts.reverse();
   main.append(h('div', { class: 'top' }, h('h1', {}, 'Posts'),
-    h('div', { class: 'seg' }, Object.keys(map).map((k) => h('button', { class: tab === k ? 'on' : '', onclick: () => { location.hash = `#/posts?s=${k}`; } }, k[0].toUpperCase() + k.slice(1))))));
+    h('div', { class: 'seg' }, Object.keys(map).map((k) => h('button', { class: tab === k ? 'on' : '', onclick: () => { location.hash = `#/posts?s=${k}`; } }, tabLabel[k] || k[0].toUpperCase() + k.slice(1))))));
   const table = h('table', {}, h('tr', {}, h('th', {}, 'When'), h('th', {}, 'Post'), h('th', {}, 'Channels'), h('th', {}, 'Results'), h('th', {})));
   for (const p of posts) {
     table.append(h('tr', { class: 'post-row' },
       h('td', { class: 'small' }, pill(p.status), h('div', { style: 'margin-top:4px' }, fmtDT(p.published_at || p.scheduled_at))),
-      h('td', {}, h('div', { class: 'body' }, p.body.length > 280 ? p.body.slice(0, 280) + '…' : p.body), p.media.length ? h('div', { class: 'small muted' }, `📎 ${p.media.length} media`) : null),
+      h('td', {}, h('div', { class: 'body' }, p.body.length > 280 ? p.body.slice(0, 280) + '…' : p.body), p.review_note && h('div', { class: 'small', style: 'color:var(--warn)' }, `Reviewer: ${p.review_note}`), p.requested_action && p.status === 'pending_approval' && h('div', { class: 'small muted' }, `Requested: ${p.requested_action}${p.scheduled_at ? ' · ' + fmtDT(p.scheduled_at) : ''}`), p.media.length ? h('div', { class: 'small muted' }, `📎 ${p.media.length} media`) : null),
       h('td', {}, p.targets.map((t) => h('div', { class: 'row small', style: 'margin-bottom:4px' }, netBadge(t.network), t.handle, pill(t.status),
         safeUrl(t.remote_url) && h('a', { href: safeUrl(t.remote_url), target: '_blank', rel: 'noopener noreferrer' }, 'open ↗'),
         t.error && h('div', { class: 'small', style: 'color:var(--bad);width:100%' }, t.error)))),
       h('td', { class: 'small', style: 'white-space:nowrap;min-width:190px' }, p.targets.filter((t) => t.metrics_at).map((t) => h('div', {}, `${INITIAL[t.network]}: ♥ ${fmtN(t.likes)} · ↻ ${fmtN(t.reposts)} · 💬 ${fmtN(t.replies)}${t.views != null ? ` · 👁 ${fmtN(t.views)}` : ''}`))),
       h('td', { class: 'row' },
-        ['draft', 'scheduled', 'failed'].includes(p.status) && h('button', { class: 'btn sm', onclick: () => openComposer(p) }, 'Edit'),
-        ['failed', 'partial'].includes(p.status) && h('button', { class: 'btn sm', onclick: async () => { try { await api('POST', `/api/posts/${p.id}/retry`, {}); toast('Retrying failed channels'); setTimeout(render, 1500); } catch (x) { toast(x.message, true); } } }, 'Retry'),
-        h('button', { class: 'btn sm', onclick: async () => { const d = await api('POST', `/api/posts/${p.id}/duplicate`, {}); openComposer(d); } }, 'Duplicate'),
-        p.status !== 'publishing' && h('button', { class: 'btn sm danger', onclick: async () => { if (!confirm('Delete this post from Metricook?')) return; const r = await api('DELETE', `/api/posts/${p.id}`); if (r.note) toast(r.note); render(); } }, 'Delete'))));
+        p.status === 'pending_approval' && can('editor') && h('button', { class: 'btn sm primary', onclick: async () => { try { const r = await api('POST', `/api/posts/${p.id}/approve`, {}); toast(r.status === 'scheduled' ? `Approved, scheduled for ${fmtDT(r.scheduled_at)}` : 'Approved'); if (r.status === 'publishing') pollPost(r.id); render(); } catch (x) { toast(x.message, true); } } }, 'Approve'),
+        p.status === 'pending_approval' && can('editor') && h('button', { class: 'btn sm', onclick: async () => { const note = prompt('What should change? (sent back as a draft)'); if (note === null) return; await api('POST', `/api/posts/${p.id}/reject`, { note }); toast('Sent back to draft'); render(); } }, 'Send back'),
+        ['draft', 'scheduled', 'failed', 'pending_approval'].includes(p.status) && (can('editor') || p.created_by === S.me.user.id) && can('contributor') && h('button', { class: 'btn sm', onclick: () => openComposer(p) }, 'Edit'),
+        ['failed', 'partial'].includes(p.status) && can('editor') && h('button', { class: 'btn sm', onclick: async () => { try { await api('POST', `/api/posts/${p.id}/retry`, {}); toast('Retrying failed channels'); setTimeout(render, 1500); } catch (x) { toast(x.message, true); } } }, 'Retry'),
+        can('contributor') && h('button', { class: 'btn sm', onclick: async () => { const d = await api('POST', `/api/posts/${p.id}/duplicate`, {}); openComposer(d); } }, 'Duplicate'),
+        p.status !== 'publishing' && (can('editor') || (p.created_by === S.me.user.id && ['draft', 'pending_approval'].includes(p.status))) && h('button', { class: 'btn sm danger', onclick: async () => { if (!confirm('Delete this post from Metricook?')) return; const r = await api('DELETE', `/api/posts/${p.id}`); if (r.note) toast(r.note); render(); } }, 'Delete'))));
   }
   main.append(h('div', { class: 'card' }, posts.length ? table : h('div', { class: 'empty' }, 'Nothing here yet.')));
   main.append(h('div', { class: 'card', style: 'margin-top:16px' }, h('h3', { style: 'margin-top:0' }, 'Activity'),
-    activity.length ? activity.map((a) => h('div', { class: 'row small', style: 'padding:4px 0;border-bottom:1px solid var(--line)' }, h('span', { class: 'muted', style: 'width:150px' }, fmtDT(a.at)), pill(a.kind), a.detail)) : h('div', { class: 'muted' }, 'No activity yet.')));
+    activity.length ? activity.map((a) => h('div', { class: 'row small', style: 'padding:4px 0;border-bottom:1px solid var(--line)' }, h('span', { class: 'muted', style: 'width:150px' }, fmtDT(a.at)), pill(a.kind), a.user_name && h('b', {}, a.user_name), a.detail)) : h('div', { class: 'muted' }, 'No activity yet.')));
 }
 
 // ---------- composer ----------
 function openComposer(post = {}) {
-  const editable = !post.id || ['draft', 'scheduled', 'failed'].includes(post.status);
+  const editable = can('contributor') && (!post.id || ['draft', 'scheduled', 'failed', 'pending_approval'].includes(post.status));
+  const reviewer = can('editor');
   const st = {
     body: post.body || '', media: [...(post.media || [])],
     selected: new Set((post.targets || []).map((t) => t.account_id)),
@@ -229,13 +249,13 @@ function openComposer(post = {}) {
           n.costNote ? h('div', { class: 'small muted', style: 'margin-top:6px' }, '💲 ' + n.costNote) : null); })
         : [h('div', { class: 'empty' }, 'Pick at least one account.')]));
     footer.replaceChildren(
-      h('div', { class: 'row' }, post.id && h('span', { class: 'small muted' }, 'Status: ', pill(post.status))),
+      h('div', { class: 'row' }, post.id && h('span', { class: 'small muted' }, 'Status: ', pill(post.status)), post.review_note && h('span', { class: 'small', style: 'color:var(--warn)' }, `Reviewer: ${post.review_note}`), !reviewer && can('contributor') && h('span', { class: 'small muted' }, 'An editor approves your posts before they go out.')),
       editable ? h('div', { class: 'row' },
         h('input', { type: 'datetime-local', value: st.when, style: 'width:auto', onchange: (e) => { st.when = e.target.value; } }),
         h('button', { class: 'btn', onclick: () => save('draft') }, 'Save draft'),
-        h('button', { class: 'btn', onclick: () => save('queue') }, 'Add to queue'),
-        h('button', { class: 'btn', onclick: () => save('schedule') }, 'Schedule'),
-        h('button', { class: 'btn primary', onclick: () => save('now') }, 'Publish now'))
+        h('button', { class: 'btn', onclick: () => save('queue') }, reviewer ? 'Add to queue' : 'Request: queue'),
+        h('button', { class: 'btn', onclick: () => save('schedule') }, reviewer ? 'Schedule' : 'Request: this time'),
+        h('button', { class: 'btn primary', onclick: () => save('now') }, reviewer ? 'Publish now' : 'Submit for approval'))
         : h('div', { class: 'row' }, h('span', { class: 'small muted' }, 'Published posts cannot be edited.'), h('button', { class: 'btn', onclick: async () => { close(); openComposer(await api('POST', `/api/posts/${post.id}/duplicate`, {})); } }, 'Duplicate as new')));
   }
   function editorFor(tab) {
@@ -279,9 +299,9 @@ function openComposer(post = {}) {
     try {
       const body = payload(action);
       const p = post.id ? await api('PUT', `/api/posts/${post.id}`, body) : await api('POST', B('/posts'), body);
-      const msg = { draft: 'Draft saved', queue: `Queued for ${fmtDT(p.scheduled_at)}`, schedule: `Scheduled for ${fmtDT(p.scheduled_at)}`, now: 'Publishing now…' }[action];
+      const msg = p.status === 'pending_approval' ? 'Sent to an editor for approval' : { draft: 'Draft saved', queue: `Queued for ${fmtDT(p.scheduled_at)}`, schedule: `Scheduled for ${fmtDT(p.scheduled_at)}`, now: 'Publishing now…' }[action];
       toast(msg); close(); render();
-      if (action === 'now') pollPost(p.id);
+      if (action === 'now' && p.status !== 'pending_approval') pollPost(p.id);
     } catch (x) {
       if (x.data?.errors) { st.errors = x.data.errors; draw(false); }
       toast(x.message, true);
@@ -347,32 +367,55 @@ function sparkline(vals) {
 // ---------- accounts ----------
 async function viewAccounts(main) {
   await loadAccounts();
+  const qs = new URLSearchParams(location.hash.split('?')[1]);
+  if (qs.get('connected')) { toast(`Connected ${qs.get('connected')}`); history.replaceState(null, '', '#/accounts'); }
+  if (qs.get('error')) { toast(qs.get('error'), true); history.replaceState(null, '', '#/accounts'); }
   main.append(h('div', { class: 'top' }, h('h1', {}, 'Accounts')));
   const list = h('div', { class: 'card' });
-  if (!S.accounts.length) list.append(h('div', { class: 'empty' }, 'No accounts connected yet. Pick a network below.'));
-  for (const a of S.accounts) list.append(h('div', { class: 'row between', style: 'padding:10px 0;border-bottom:1px solid var(--line)' },
-    h('div', { class: 'row' }, avatar(a), h('div', {}, h('b', {}, a.display_name || a.handle), ' ', a.sandbox && h('span', { class: 'badge-sandbox' }, 'sandbox'), h('div', { class: 'small muted' }, `${netInfo(a.network).name} · ${a.handle} · ${fmtN(a.followers)} followers`),
-      a.status !== 'active' && h('div', { class: 'small', style: 'color:var(--bad)' }, `Needs reconnect: ${a.last_error || ''}`))),
-    h('div', { class: 'row' }, h('span', { class: `pill ${a.status === 'active' ? 'st-published' : 'st-failed'}` }, a.status === 'active' ? 'connected' : 'error'),
-      h('button', { class: 'btn sm danger', onclick: async () => { if (!confirm(`Disconnect ${a.handle}? Scheduled posts for it will be removed from those posts.`)) return; await api('DELETE', `/api/accounts/${a.id}`); render(); } }, 'Disconnect'))));
+  if (!S.accounts.length) list.append(h('div', { class: 'empty' }, can('admin') ? 'No accounts connected yet. Pick a network below.' : 'No accounts connected yet. Ask an admin to connect one.'));
+  for (const a of S.accounts) {
+    const days = a.token_expires_at && a.network !== 'x' ? Math.floor((Date.parse(a.token_expires_at) - Date.now()) / 864e5) : null;
+    list.append(h('div', { class: 'row between', style: 'padding:10px 0;border-bottom:1px solid var(--line)' },
+      h('div', { class: 'row' }, avatar(a), h('div', {}, h('b', {}, a.display_name || a.handle), ' ', a.sandbox && h('span', { class: 'badge-sandbox' }, 'sandbox'), h('div', { class: 'small muted' }, `${netInfo(a.network).name} · ${a.handle} · ${fmtN(a.followers)} followers · ${a.auth_type === 'oauth' ? 'logged in' : 'API keys'}`),
+        days != null && h('div', { class: 'small', style: `color:${days < 7 ? 'var(--bad)' : 'var(--muted)'}` }, days < 0 ? 'Login expired: log in again' : `Login valid for ${days} more days`),
+        a.status !== 'active' && h('div', { class: 'small', style: 'color:var(--bad)' }, `Needs reconnect: ${a.last_error || ''}`))),
+      h('div', { class: 'row' }, h('span', { class: `pill ${a.status === 'active' ? 'st-published' : 'st-failed'}` }, a.status === 'active' ? 'connected' : 'error'),
+        can('admin') && netInfo(a.network).oauth && a.auth_type === 'oauth' && h('button', { class: 'btn sm', onclick: () => startOAuth(a.network, a.sandbox) }, 'Log in again'),
+        can('admin') && h('button', { class: 'btn sm danger', onclick: async () => { if (!confirm(`Disconnect ${a.handle}? Its scheduled posts will no longer go to this account.`)) return; await api('DELETE', `/api/accounts/${a.id}`); render(); } }, 'Disconnect'))));
+  }
   main.append(list);
+  if (!can('admin')) return;
   const form = h('div');
+  const focus = ['x', 'linkedin'];
+  const ordered = [...S.networks].sort((a, b) => (focus.includes(b.id) ? 1 : 0) - (focus.includes(a.id) ? 1 : 0));
   main.append(h('div', { class: 'card', style: 'margin-top:16px' }, h('h3', { style: 'margin-top:0' }, 'Connect a network'),
-    h('div', { class: 'net-grid' }, S.networks.map((n) => h('button', { onclick: (e) => { main.querySelectorAll('.net-grid button').forEach((b) => b.classList.remove('on')); e.currentTarget.classList.add('on'); connectForm(form, n); } }, netBadge(n.id), n.name)),
+    h('div', { class: 'net-grid' }, ordered.map((n) => h('button', { onclick: (e) => { main.querySelectorAll('.net-grid button').forEach((b) => b.classList.remove('on')); e.currentTarget.classList.add('on'); connectForm(form, n); } }, netBadge(n.id), h('span', {}, n.name, n.oauth && h('div', { class: 'small muted' }, 'Log in or API keys')))),
       S.planned.map((n) => h('button', { class: 'soon', title: n.reason, disabled: true }, netBadge(n.id), h('span', {}, n.name, h('div', { class: 'small muted' }, 'needs platform review'))))),
     form));
+}
+async function startOAuth(network, sandbox) {
+  try { const { url } = await api('GET', B(`/oauth/${network}/start${sandbox ? '?sandbox=1' : ''}`)); location.href = url; }
+  catch (x) { toast(x.message, true); }
 }
 async function connectForm(box, n) {
   const sandbox = h('input', { type: 'checkbox', checked: false });
   const inputs = Object.fromEntries(n.fields.map((f) => [f.key, h('input', { type: f.secret ? 'password' : 'text', placeholder: f.placeholder || '', autocomplete: 'off' })]));
   const err = h('div', { class: 'err' });
   let demo = null;
-  box.replaceChildren(h('div', { style: 'margin-top:16px;max-width:560px' },
+  const oauthBlock = n.oauth && h('div', { class: 'card', style: 'background:#fafbfe;margin:10px 0' },
+    h('b', {}, `Recommended: log in with ${n.name}`),
+    n.oauth.live
+      ? h('div', { class: 'row', style: 'margin-top:8px' }, h('button', { class: 'btn primary', onclick: () => startOAuth(n.id) }, `Log in with ${n.name}`), h('span', { class: 'small muted' }, `Asks for: ${n.oauth.scopes.join(', ')}`))
+      : h('div', { class: 'small', style: 'margin-top:6px' }, 'Not set up on this server yet. In your developer app, add this callback URL: ', h('code', {}, n.oauth.redirectUri), `. Then set ${n.oauth.env.join(' and ')} on the server and restart.`),
+    S.me.features.sandbox && h('div', { style: 'margin-top:8px' }, h('button', { class: 'btn sm', onclick: () => startOAuth(n.id, true) }, `Try the login with the sandbox`)));
+  box.replaceChildren(h('div', { style: 'margin-top:16px;max-width:620px' },
     h('h3', {}, `Connect ${n.name}`),
+    oauthBlock,
     n.needsPublicUrl && h('p', { class: 'small', style: 'color:var(--warn)' }, `Instagram downloads your images from ${S.me.features.publicUrl}. That address must be public HTTPS on a real deployment.`),
+    n.oauth && h('b', {}, 'Or paste keys from your developer portal'),
     n.fields.map((f) => [h('label', {}, f.label), inputs[f.key], f.help && h('div', { class: 'help' }, f.help)]),
     S.me.features.sandbox && h('label', { class: 'row', style: 'font-weight:500' }, sandbox, 'Use the sandbox (mock server) instead of the real network', h('button', { class: 'btn sm', type: 'button', onclick: async () => {
-      demo = demo || await fetch(`/api/sandbox-demo`).then((r) => r.ok ? r.json() : null).catch(() => null);
+      demo = demo || await api('GET', '/api/sandbox-demo').catch(() => null);
       sandbox.checked = true; for (const [k, v] of Object.entries(demo?.[n.id] || {})) if (inputs[k]) inputs[k].value = v;
     } }, 'Fill demo credentials')),
     err,
@@ -383,7 +426,39 @@ async function connectForm(box, n) {
         const a = await api('POST', B('/accounts'), { network: n.id, credentials, sandbox: sandbox.checked });
         toast(`Connected ${a.handle}`); render();
       } catch (x) { err.textContent = x.message; e.target.disabled = false; }
-    } }, 'Connect')));
+    } }, 'Connect with keys')));
+}
+
+// ---------- team ----------
+async function viewTeam(main) {
+  const t = await api('GET', B('/members'));
+  main.append(h('div', { class: 'top' }, h('h1', {}, 'Team'), h('span', { class: 'muted' }, `Your role in ${S.brand.name}: `, h('b', {}, t.myRole))));
+  const table = h('table', {}, h('tr', {}, h('th', {}, 'Member'), h('th', {}, 'Role'), h('th', {})));
+  for (const m of t.members) {
+    const self = m.id === S.me.user.id;
+    const canEdit = !self && can('admin') && (S.brand.role === 'owner' || !['admin', 'owner'].includes(m.role));
+    const opts = S.brand.role === 'owner' ? ROLES : ROLES.filter((r) => !['admin', 'owner'].includes(r));
+    table.append(h('tr', {}, h('td', {}, h('b', {}, m.name), self && ' (you)', h('div', { class: 'small muted' }, m.email)),
+      h('td', {}, canEdit ? h('select', { style: 'width:auto', onchange: async (e) => { try { await api('PATCH', B(`/members/${m.id}`), { role: e.target.value }); toast('Role updated'); } catch (x) { toast(x.message, true); } render(); } }, opts.map((r) => h('option', { value: r, selected: r === m.role }, r))) : pill(m.role)),
+      h('td', {}, (canEdit || self) && h('button', { class: 'btn sm danger', onclick: async () => { if (!confirm(self ? 'Leave this brand?' : `Remove ${m.name}?`)) return; try { await api('DELETE', B(`/members/${m.id}`)); if (self) { localStorage.removeItem('mc_brand'); return boot(); } render(); } catch (x) { toast(x.message, true); } } }, self ? 'Leave' : 'Remove'))));
+  }
+  main.append(h('div', { class: 'card' }, table));
+  const roleList = h('div', { class: 'card', style: 'margin-top:16px' }, h('h3', { style: 'margin-top:0' }, 'What each role can do'), ROLES.slice().reverse().map((r) => h('div', { class: 'row', style: 'padding:4px 0' }, h('span', { style: 'width:110px' }, pill(r)), h('span', { class: 'small' }, ROLE_HELP[r]))));
+  if (can('admin')) {
+    const role = h('select', { style: 'width:auto' }, (S.brand.role === 'owner' ? ['admin', 'editor', 'contributor', 'viewer'] : ['editor', 'contributor', 'viewer']).map((r) => h('option', { value: r, selected: r === 'editor' }, r)));
+    const email = h('input', { type: 'email', placeholder: 'Email (optional, for your records)', style: 'max-width:280px' });
+    const out = h('div');
+    main.append(h('div', { class: 'card', style: 'margin-top:16px' }, h('h3', { style: 'margin-top:0' }, 'Invite someone'),
+      h('div', { class: 'row' }, email, role, h('button', { class: 'btn primary', onclick: async () => {
+        try {
+          const r = await api('POST', B('/invites'), { role: role.value, email: email.value || undefined });
+          const link = h('input', { type: 'text', value: r.link, readonly: true, onclick: (e) => e.target.select() });
+          out.replaceChildren(h('p', { class: 'small' }, `Send this link to them. It works once and expires in ${r.expires_in_days} days. Metricook does not send emails yet.`), link, h('button', { class: 'btn sm', style: 'margin-top:6px', onclick: () => { navigator.clipboard?.writeText(r.link); toast('Link copied'); } }, 'Copy link'));
+        } catch (x) { toast(x.message, true); }
+      } }, 'Create invite link')), out,
+      t.invites.length ? h('div', { style: 'margin-top:12px' }, h('b', { class: 'small' }, 'Open invites'), t.invites.map((i) => h('div', { class: 'row small', style: 'padding:4px 0' }, pill(i.role), i.email || 'no email', h('span', { class: 'muted' }, `expires ${fmtDT(i.expires_at)}`), h('button', { class: 'btn ghost sm', onclick: async () => { await api('DELETE', B(`/invites/${i.id}`)); render(); } }, 'Revoke')))) : null));
+  }
+  main.append(roleList);
 }
 
 // ---------- settings ----------

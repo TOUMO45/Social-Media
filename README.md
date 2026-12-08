@@ -16,6 +16,8 @@ Plain Node.js 22, **zero npm dependencies**, SQLite built in.
 | Analytics: likes, reposts, replies, views per post, follower history, engagement by network, top posts, best-time-to-post heatmap, CSV export | Done |
 | AI: "Adapt with AI" rewrites the text for each network with Claude (needs `ANTHROPIC_API_KEY`), output checked against the limit | Done |
 | Sandbox: a mock server that copies each platform's API, so you can try everything without real accounts | Done |
+| "Log in with X" and "Log in with LinkedIn" (OAuth 2.0; X tokens refresh on their own) | Done |
+| Team roles per brand: owner, admin, editor, contributor, viewer; invite links; contributors' posts wait for an editor's approval | Done |
 
 ### Networks
 
@@ -24,17 +26,19 @@ Plain Node.js 22, **zero npm dependencies**, SQLite built in.
 | Bluesky | ✅ (links + hashtags clickable) | ✅ up to 4 | ✅ | Yes (app password) |
 | Mastodon | ✅ | ✅ up to 4 | ✅ | Yes (access token) |
 | Telegram channel | ✅ | ✅ up to 10 | followers only | Yes (bot token) |
-| X (Twitter) | ✅ | not yet | ✅ (costs money per read) | Yes, paid pay-per-use API |
-| LinkedIn profile | ✅ | not yet | needs review | Yes (Share on LinkedIn product) |
+| X (Twitter) | ✅ | ✅ up to 4 | ✅ (costs money per read) | Yes: **Log in with X** (OAuth 2.0) or pasted keys; paid pay-per-use API |
+| LinkedIn profile | ✅ | ✅ up to 20 | needs review | Yes: **Log in with LinkedIn** (Share on LinkedIn product) |
 | Facebook Page | ✅ | ✅ up to 10 | ✅ | Yes, for Pages you admin, in development mode |
 | Instagram business | ✅ (image required) | ✅ up to 10 (JPEG) | ✅ | Yes, in development mode; needs a public `PUBLIC_URL` |
 | TikTok, YouTube, Pinterest, Threads, Google Business | planned | | | No: platform review first |
 
 ## How it was tested
 
-`npm test` runs 12 tests. The end-to-end tests drive the real API against the mock platforms: connect all 7 networks, reject bad credentials (including a wrong X OAuth signature), validate limits, publish text and images to all 7, retry on 500, stop on 401, schedule and queue, refresh metrics, export CSV, and check that one user cannot read or change another user's data. The X OAuth 1.0a signer is checked against the official example from X's docs.
+`npm test` runs 16 tests. The end-to-end tests drive the real API against the mock platforms: connect all 7 networks, reject bad credentials (including a wrong X OAuth signature), validate limits, publish text and images to all 7, retry on 500, stop on 401, schedule and queue, refresh metrics, export CSV, and check that one user cannot read or change another user's data. The X OAuth 1.0a signer is checked against the official example from X's docs. Further tests cover the login flows for X (PKCE, rotating refresh tokens, two posts refreshing at once) and LinkedIn, posts with images on both, a replayed login callback, and every team role's limits.
 
 **Not yet tested against the live networks.** The build machine had no access to them. The connectors follow each platform's documented API, but the first real post on each network is the true test. If one fails, the error from the network is shown on the post.
+
+**Your first real post on X and LinkedIn:** follow [docs/FIRST-LIVE-POST.md](docs/FIRST-LIVE-POST.md).
 
 ## Run it
 
@@ -47,7 +51,7 @@ npm run dev          # app on http://localhost:3000, mock platforms on :4010
 cp .env.example .env # set PUBLIC_URL and APP_SECRET
 npm start
 
-npm test             # 12 tests
+npm test             # 16 tests
 ```
 
 Docker: `docker build -t metricook . && docker run -p 3000:3000 -v metricook-data:/data -e PUBLIC_URL=https://your.domain metricook`

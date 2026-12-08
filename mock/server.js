@@ -2,7 +2,7 @@
 // paths, auth schemes and response shapes, so connectors can be tested without real accounts.
 // Failure injection: include "#fail500", "#fail429" or "#fail401" in a post's text.
 import { createServer } from 'node:http';
-import { createHmac, randomBytes } from 'node:crypto';
+import { createHmac, randomBytes, createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 
 export const DEMO = {
@@ -20,6 +20,18 @@ export function createMock() {
   const blobs = new Map(); const sessions = new Map(); const ig = new Map(); const fbPhotos = new Map();
   let seq = 1000;
   const metricsCalls = new Map();
+  // OAuth 2.0 state: authorization codes, live access tokens, single-use refresh tokens.
+  const codes = new Map(); const xTokens = new Set(); const xRefresh = new Set(); const liTokens = new Set([DEMO.linkedin.accessToken]);
+  const xMedia = new Set(); const liImages = new Map();
+  const SANDBOX_CLIENT = { id: 'demo-client', secret: 'demo-client-secret' };
+  const redirectWithCode = (res, url, extra) => {
+    const q = url.searchParams;
+    if (q.get('client_id') !== SANDBOX_CLIENT.id) return json(res, 400, { error: 'invalid_client' });
+    const code = randomBytes(10).toString('hex');
+    codes.set(code, { redirect: q.get('redirect_uri'), challenge: q.get('code_challenge'), scope: q.get('scope'), ...extra });
+    const to = new URL(q.get('redirect_uri')); to.searchParams.set('code', code); to.searchParams.set('state', q.get('state'));
+    res.writeHead(302, { location: to.toString() }); return res.end();
+  };
   const nextId = () => String(++seq);
 
   const json = (res, status, data, headers = {}) => { res.writeHead(status, { 'content-type': 'application/json', ...headers }); res.end(JSON.stringify(data)); };
@@ -123,33 +135,94 @@ export function createMock() {
       if (t === 'sendMediaGroup') { const items = JSON.parse(params.media); for (const it of items) if (!(params[it.media.replace('attach://', '')] instanceof Blob)) return json(res, 400, { ok: false, description: 'attachment missing' }); const p = record('telegram', text, { images: items.length }); return json(res, 200, { ok: true, result: items.map((_, i) => ({ message_id: Number(p.id) + i })) }); }
     }
 
-    // ---- X API v2 (OAuth 1.0a user context) ----
+    // ---- X OAuth 2.0 (authorization code + PKCE, rotating refresh tokens) ----
+    if (path === '/x/i/oauth2/authorize') {
+      if (url.searchParams.get('code_challenge_method') !== 'S256') return json(res, 400, { error: 'PKCE S256 required' });
+      for (const sc of ['tweet.write', 'media.write', 'offline.access']) if (!(url.searchParams.get('scope') || '').split(' ').includes(sc)) return json(res, 400, { error: `missing scope ${sc}` });
+      return redirectWithCode(res, url);
+    }
+    if (path === '/x/2/oauth2/token' && m === 'POST') {
+      const basic = Buffer.from((req.headers.authorization || '').replace(/^Basic /, ''), 'base64').toString();
+      if (basic !== `${SANDBOX_CLIENT.id}:${SANDBOX_CLIENT.secret}`) return json(res, 401, { error: 'unauthorized_client' });
+      const f = new URLSearchParams(body.toString());
+      if (f.get('grant_type') === 'authorization_code') {
+        const c = codes.get(f.get('code')); codes.delete(f.get('code'));
+        if (!c || c.redirect !== f.get('redirect_uri')) return json(res, 400, { error: 'invalid_grant' });
+        if (createHash('sha256').update(f.get('code_verifier') || '').digest('base64url') !== c.challenge) return json(res, 400, { error: 'invalid_grant', error_description: 'PKCE verification failed' });
+      } else if (f.get('grant_type') === 'refresh_token') {
+        if (!xRefresh.delete(f.get('refresh_token'))) return json(res, 400, { error: 'invalid_request', error_description: 'Value passed for the token was invalid.' });
+      } else return json(res, 400, { error: 'unsupported_grant_type' });
+      const at = 'x2-' + randomBytes(12).toString('hex'); const rt = 'xr-' + randomBytes(12).toString('hex');
+      xTokens.add(at); xRefresh.add(rt);
+      // Short expiry on purpose so tests exercise refresh + rotation on every call.
+      return json(res, 200, { token_type: 'bearer', expires_in: 60, access_token: at, refresh_token: rt, scope: 'tweet.read tweet.write users.read media.write offline.access' });
+    }
+
+    // ---- X API v2 (OAuth 1.0a user context or OAuth 2.0 user token) ----
     if (path.startsWith('/x/2/')) {
       const full = `http://${req.headers.host}${req.url}`;
-      if (!verifyOAuth1(req, full)) return json(res, 401, { title: 'Unauthorized', detail: 'Unauthorized', status: 401 });
+      if (!xTokens.has(bearer) && !verifyOAuth1(req, full)) return json(res, 401, { title: 'Unauthorized', detail: 'Unauthorized', status: 401 });
       const p = path.slice(2);
+      if (p === '/2/media/upload' && m === 'POST') {
+        const fd = await form(req, body);
+        const file = fd.get('media');
+        if (!(file instanceof Blob)) return json(res, 400, { title: 'Invalid Request', detail: 'media is required' });
+        if (!['tweet_image', 'tweet_gif'].includes(fd.get('media_category'))) return json(res, 400, { title: 'Invalid Request', detail: 'media_category is required' });
+        if (file.size > 5_000_000) return json(res, 400, { title: 'Invalid Request', detail: 'image too large' });
+        const id = String(1900000000000000000n + BigInt(++seq)); xMedia.add(id);
+        return json(res, 200, { data: { id, media_key: `3_${id}`, size: file.size, expires_after_secs: 86400 } });
+      }
+      if (p === '/2/media/metadata' && m === 'POST') return xMedia.has(bodyJson.id) ? json(res, 200, { data: { associated_metadata: true } }) : json(res, 400, { title: 'bad media id' });
       if (p === '/2/users/me') return json(res, 200, { data: { id: '42', name: 'Demo X', username: 'demo_x', public_metrics: { followers_count: 980 } } });
       if (p === '/2/tweets' && m === 'POST') {
         const text = bodyJson.text || '';
         if (!text) return json(res, 400, { title: 'Invalid Request', detail: 'text required' });
         const f = inject(text); if (f) return json(res, Number(f), { title: 'Injected', detail: `Injected ${f}` });
-        const t = record('x', text);
+        const ids = bodyJson.media?.media_ids || [];
+        if (ids.length > 4 || ids.some((i) => !xMedia.has(i))) return json(res, 400, { title: 'Invalid Request', detail: 'Your media IDs are invalid.' });
+        const t = record('x', text, { images: ids.length });
         return json(res, 201, { data: { id: t.id, text } });
       }
       if (p === '/2/tweets' && m === 'GET') return json(res, 200, { data: (url.searchParams.get('ids') || '').split(',').filter(Boolean).map((id) => { const g = growth('x' + id); return { id, public_metrics: { like_count: g.likes, retweet_count: g.reposts, reply_count: g.replies, quote_count: 0, impression_count: g.views } }; }) });
     }
 
+    // ---- LinkedIn OAuth 2.0 (3-legged, no PKCE, 60-day tokens) ----
+    if (path === '/linkedin/oauth/v2/authorization') {
+      if (!(url.searchParams.get('scope') || '').split(' ').includes('w_member_social')) return json(res, 400, { error: 'missing w_member_social' });
+      return redirectWithCode(res, url);
+    }
+    if (path === '/linkedin/oauth/v2/accessToken' && m === 'POST') {
+      const f = new URLSearchParams(body.toString());
+      const c = codes.get(f.get('code')); codes.delete(f.get('code'));
+      if (f.get('client_secret') !== SANDBOX_CLIENT.secret || !c || c.redirect !== f.get('redirect_uri')) return json(res, 400, { error: 'invalid_request', error_description: 'Unable to retrieve access token' });
+      const at = 'li-' + randomBytes(12).toString('hex'); liTokens.add(at);
+      return json(res, 200, { access_token: at, expires_in: 5184000, scope: 'openid,profile,w_member_social', token_type: 'Bearer' });
+    }
     // ---- LinkedIn ----
     if (path.startsWith('/linkedin/')) {
-      if (bearer !== DEMO.linkedin.accessToken) return json(res, 401, { status: 401, message: 'Invalid access token' });
+      if (!liTokens.has(bearer)) return json(res, 401, { status: 401, message: 'Invalid access token' });
       const p = path.slice('/linkedin'.length);
+      const restOk = /^\d{6}$/.test(req.headers['linkedin-version'] || '') && req.headers['x-restli-protocol-version'] === '2.0.0';
+      if (p === '/rest/images' && url.searchParams.get('action') === 'initializeUpload' && m === 'POST') {
+        if (!restOk) return json(res, 426, { status: 426, message: 'LinkedIn-Version header required' });
+        if (bodyJson.initializeUploadRequest?.owner !== 'urn:li:person:abc123') return json(res, 403, { status: 403, message: 'Not enough permissions for owner' });
+        const id = 'C4E' + randomBytes(6).toString('hex'); liImages.set(`urn:li:image:${id}`, false);
+        return json(res, 200, { value: { uploadUrlExpiresAt: Date.now() + 3600e3, uploadUrl: `http://${req.headers.host}/linkedin/dms-uploads/${id}`, image: `urn:li:image:${id}` } });
+      }
+      const up = p.match(/^\/dms-uploads\/(\w+)$/);
+      if (up && m === 'PUT') { if (!body.length) return json(res, 400, { message: 'empty' }); liImages.set(`urn:li:image:${up[1]}`, true); res.writeHead(201); return res.end(); }
+      const im = p.match(/^\/rest\/images\/(.+)$/);
+      if (im && m === 'GET') { const urn = decodeURIComponent(im[1]); if (!liImages.has(urn)) return json(res, 404, { message: 'not found' }); return json(res, 200, { id: urn, status: liImages.get(urn) ? 'AVAILABLE' : 'WAITING_UPLOAD' }); }
       if (p === '/v2/userinfo') return json(res, 200, { sub: 'abc123', name: 'Demo LinkedIn', picture: null });
       if (p === '/rest/posts' && m === 'POST') {
         if (!/^\d{6}$/.test(req.headers['linkedin-version'] || '')) return json(res, 426, { status: 426, message: 'LinkedIn-Version header required' });
         if (req.headers['x-restli-protocol-version'] !== '2.0.0') return json(res, 400, { status: 400, message: 'X-Restli-Protocol-Version required' });
         if (bodyJson.author !== 'urn:li:person:abc123' || bodyJson.lifecycleState !== 'PUBLISHED' || !bodyJson.distribution) return json(res, 422, { status: 422, message: 'Invalid post body' });
+        const imgs = bodyJson.content?.media ? [bodyJson.content.media] : bodyJson.content?.multiImage?.images || [];
+        if (bodyJson.content?.multiImage && (imgs.length < 2 || imgs.length > 20)) return json(res, 422, { status: 422, message: 'multiImage needs 2 to 20 images' });
+        if (imgs.some((i) => liImages.get(i.id) !== true)) return json(res, 422, { status: 422, message: 'Image not uploaded' });
         const f = inject(bodyJson.commentary.replace(/\\/g, '')); if (f) return json(res, Number(f), { status: Number(f), message: `Injected ${f}` });
-        const t = record('linkedin', bodyJson.commentary);
+        const t = record('linkedin', bodyJson.commentary, { images: imgs.length });
         res.writeHead(201, { 'x-restli-id': `urn:li:share:${t.id}` }); return res.end();
       }
     }
