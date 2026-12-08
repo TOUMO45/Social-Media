@@ -72,6 +72,8 @@ export function openDb(file = config.dbFile) {
   addCol('accounts', 'token_expires_at TEXT');
   addCol('accounts', 'auth_type TEXT');
   addCol('activity', 'user_name TEXT');
+  addCol('brands', 'profile_json TEXT');
+  db.exec(`CREATE TABLE IF NOT EXISTS strategy_runs (id TEXT PRIMARY KEY, brand_id TEXT NOT NULL REFERENCES brands(id) ON DELETE CASCADE, created_by TEXT, source TEXT NOT NULL, output_json TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')))`);
   // Every brand owner becomes an 'owner' member.
   db.exec(`INSERT OR IGNORE INTO brand_members(brand_id, user_id, role) SELECT id, user_id, 'owner' FROM brands`);
   return db;

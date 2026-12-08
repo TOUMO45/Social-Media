@@ -42,6 +42,7 @@ export function createScheduler(db, log = console) {
     const acct = q('SELECT * FROM accounts WHERE id=?').get(t.account_id);
     const post = q('SELECT * FROM posts WHERE id=?').get(t.post_id);
     const p = providers[acct?.network];
+    if (!post) return; // deleted meanwhile
     try {
       if (!acct || !p) throw Object.assign(new Error('Account or network no longer available'), { retryable: false });
       const creds = await freshCreds(db, acct.id);

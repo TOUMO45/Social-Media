@@ -68,6 +68,26 @@ export function createMock() {
     if (path === '/__mock/demo') return json(res, 200, DEMO);
     if (path === '/') { res.writeHead(200, { 'content-type': 'text/html' }); return res.end(`<h1>Metricook mock platforms</h1><p>${feed.length} posts received.</p><pre>${feed.slice(-50).reverse().map((p) => `${p.at} [${p.network}] ${String(p.text).replace(/</g, '&lt;')}`).join('\n')}</pre>`); }
 
+    // ---- Public trend sources (sandbox copies; real ones need no login) ----
+    const T = [
+      ['AI agents for small business', '50K+', 'How small teams use AI agents to save hours'],
+      ['LinkedIn algorithm update', '20K+', 'LinkedIn changes how posts are ranked'],
+      ['Creator economy 2027', '10K+', 'Creators shift to owned audiences'],
+      ['World Cup qualifiers', '500K+', 'Match results'],
+      ['Remote work policy', '20K+', 'Companies rethink office mandates'],
+      ['Vibe coding', '10K+', 'Non-developers build apps with AI'],
+    ];
+    if (path === '/trends/google/trending/rss') {
+      res.writeHead(200, { 'content-type': 'application/rss+xml' });
+      return res.end(`<?xml version="1.0"?><rss xmlns:ht="https://trends.google.com/trending/rss"><channel>${T.map(([t, v, n], i) => `<item><title>${t}</title><ht:approx_traffic>${v}</ht:approx_traffic><ht:news_item><ht:news_item_title>${n}</ht:news_item_title><ht:news_item_url>https://news.example.com/${i}</ht:news_item_url></ht:news_item></item>`).join('')}</channel></rss>`);
+    }
+    if (path === '/mastodon/api/v1/trends/tags') return json(res, 200, ['ai', 'buildinpublic', 'marketing', 'football'].map((n, i) => ({ name: n, url: `https://mastodon.social/tags/${n}`, history: [{ day: '1', uses: String(400 - i * 80), accounts: '100' }, { day: '2', uses: String(300 - i * 50), accounts: '90' }] })));
+    if (path === '/mastodon/api/v1/trends/statuses') return json(res, 200, [
+      { url: 'https://mastodon.social/@a/1', content: '<p>The best AI marketing tools are the boring ones that save you an hour a day.</p>', favourites_count: 812, reblogs_count: 240, account: { acct: 'a' } },
+      { url: 'https://mastodon.social/@b/2', content: '<p>Posting consistently for 90 days grew my audience more than any viral post.</p>', favourites_count: 530, reblogs_count: 120, account: { acct: 'b' } }]);
+    if (path === '/bluesky/xrpc/app.bsky.unspecced.getTrendingTopics') return json(res, 200, { topics: [{ topic: 'AI agents', link: '/search?q=AI%20agents' }, { topic: 'Social media marketing', link: '/search?q=social%20media%20marketing' }, { topic: 'Football', link: '/search?q=football' }], suggested: [{ topic: 'Startups', link: '/search?q=startups' }] });
+    if (path === '/hn/api/v1/search') { const qy = url.searchParams.get('query') || ''; return json(res, 200, { hits: [{ objectID: `1${qy.length}`, title: `Show HN: An open-source ${qy} toolkit`, url: `https://github.com/example/${encodeURIComponent(qy)}`, points: 312, num_comments: 98 }, { objectID: `2${qy.length}`, title: `What I learned growing a ${qy} newsletter to 10k`, url: null, points: 140, num_comments: 61 }] }); }
+
     // ---- Bluesky (AT Protocol XRPC) ----
     if (path.startsWith('/bluesky/xrpc/')) {
       const method = path.slice('/bluesky/xrpc/'.length);

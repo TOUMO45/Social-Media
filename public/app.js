@@ -5,6 +5,8 @@ const WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const INITIAL = { bluesky: 'B', mastodon: 'M', telegram: 'T', x: 'X', linkedin: 'in', facebook: 'f', instagram: 'IG', tiktok: 'TT', youtube: 'YT', pinterest: 'P', threads: '@', gbp: 'G' };
 
 // ---------- tiny DOM helper ----------
+/** replaceChildren that flattens arrays and skips null/false (plain replaceChildren would print them). */
+function fill(el, ...kids) { el.replaceChildren(...kids.flat(Infinity).filter((k) => k != null && k !== false)); return el; }
 function h(tag, attrs, ...kids) {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs || {})) {
@@ -61,7 +63,7 @@ async function boot() {
     const inv = S.invite; S.invite = null;
     if (inv.error) toast(inv.error, true);
     else { await api('POST', `/api/invites/${inv.token}/accept`, {}); S.me = await api('GET', '/api/me'); localStorage.setItem('mc_brand', S.me.brands.find((b) => b.name === inv.brand)?.id || ''); toast(`You joined ${inv.brand} as ${inv.role}`); }
-    location.hash = '#/planner';
+    location.hash = '#/home';
   }
   const saved = localStorage.getItem('mc_brand');
   S.brand = S.me.brands.find((b) => b.id === saved) || S.me.brands[0];
@@ -70,7 +72,7 @@ async function boot() {
   route();
 }
 async function loadAccounts() { S.accounts = await api('GET', B('/accounts')); }
-function route() { S.view = (location.hash.replace('#/', '') || 'planner').split('?')[0]; render(); }
+function route() { S.view = (location.hash.replace('#/', '') || 'home').split('?')[0]; render(); }
 
 // ---------- auth ----------
 function renderAuth(mode = 'login') {
@@ -86,7 +88,7 @@ function renderAuth(mode = 'login') {
       boot();
     } catch (x) { err.textContent = x.message; }
   };
-  $app.replaceChildren(h('div', { class: 'auth' }, h('form', { class: 'card', onsubmit: submit },
+  fill($app, h('div', { class: 'auth' }, h('form', { class: 'card', onsubmit: submit },
     h('div', { class: 'logo', style: 'color:var(--ink);margin:0' }, h('img', { src: '/favicon.svg', alt: '' }), 'Metricook'),
     S.invite && !S.invite.error && h('div', { class: 'card', style: 'background:var(--accent-2);border-color:#c7c0ff;margin:8px 0' }, `You're invited to join `, h('b', {}, S.invite.brand), ` as `, h('b', {}, S.invite.role), '. ', mode === 'login' ? 'Sign in to accept.' : 'Create your account to accept.'),
     S.invite?.error && h('div', { class: 'err' }, S.invite.error),
@@ -104,9 +106,9 @@ function renderAuth(mode = 'login') {
 
 // ---------- shell ----------
 function render() {
-  const nav = [['planner', '🗓', 'Planner'], ['posts', '📝', 'Posts'], ['analytics', '📈', 'Analytics'], ['accounts', '🔗', 'Accounts'], ['team', '👥', 'Team'], ['settings', '⚙️', 'Settings']];
+  const nav = [['home', '🏠', 'Home'], ['planner', '🗓', 'Planner'], ['posts', '📝', 'Posts'], ['growth', '🚀', 'Growth AI'], ['analytics', '📈', 'Analytics'], ['accounts', '🔗', 'Accounts'], ['team', '👥', 'Team'], ['settings', '⚙️', 'Settings']];
   const main = h('main', { class: 'main' });
-  $app.replaceChildren(h('div', { class: 'layout' },
+  fill($app, h('div', { class: 'layout' },
     h('aside', { class: 'side' },
       h('div', { class: 'logo' }, h('img', { src: '/favicon.svg', alt: '' }), 'Metricook'),
       h('select', { class: 'brand-select', 'aria-label': 'Brand', onchange: async (e) => {
@@ -119,8 +121,114 @@ function render() {
       h('div', { class: 'grow' }),
       h('div', { class: 'me' }, S.me.user.email, h('br'), h('a', { href: '#', style: 'color:#8e91b0', onclick: async (e) => { e.preventDefault(); await api('POST', '/api/auth/logout', {}); S.me = null; renderAuth(); } }, 'Sign out'))),
     main));
-  const views = { planner: viewPlanner, posts: viewPosts, analytics: viewAnalytics, accounts: viewAccounts, team: viewTeam, settings: viewSettings };
-  (views[S.view] || viewPlanner)(main).catch((e) => { main.append(h('div', { class: 'card err' }, e.message)); });
+  const views = { home: viewHome, growth: viewGrowth, planner: viewPlanner, posts: viewPosts, analytics: viewAnalytics, accounts: viewAccounts, team: viewTeam, settings: viewSettings };
+  (views[S.view] || viewHome)(main).catch((e) => { main.append(h('div', { class: 'card err' }, e.message)); });
+}
+
+// ---------- home ----------
+async function viewHome(main) {
+  const d = await api('GET', B('/home'));
+  const byNet = Object.fromEntries(S.networks.map((n) => [n.id, d.accounts.filter((a) => a.network === n.id)]));
+  const first = S.me.user.name?.split(' ')[0] || 'there';
+  main.append(h('div', { class: 'top' }, h('div', {}, h('h1', {}, `Hi ${first} 👋`), h('div', { class: 'muted' }, `${S.brand.name} · your role: ${S.brand.role}`)),
+    can('contributor') && h('div', { class: 'row' }, h('a', { class: 'btn', href: '#/growth' }, '🚀 Get post ideas'), h('button', { class: 'btn primary', onclick: () => openComposer() }, '+ Create post'))));
+  // setup steps
+  const steps = [
+    { done: d.accounts.length > 0, title: 'Connect your social accounts', text: 'X and LinkedIn first: one click with “Log in with…”.', go: '#/accounts', cta: 'Connect' },
+    { done: d.profileSet, title: 'Tell the Growth AI your niche', text: 'It uses your niche, your results and live trends to suggest posts.', go: '#/growth', cta: 'Set niche' },
+    { done: d.stats.scheduled > 0 || d.stats.publishedWeek > 0, title: 'Schedule your first post', text: 'Write once, adapt per network, publish now or later.', go: null, cta: 'Create post' },
+  ];
+  if (steps.some((x) => !x.done)) main.append(h('div', { class: 'card', style: 'margin-bottom:16px' }, h('h3', { style: 'margin-top:0' }, 'Get set up'),
+    h('div', { class: 'grid', style: 'grid-template-columns:repeat(3,minmax(0,1fr))' }, steps.map((x, i) => h('div', { class: 'step' + (x.done ? ' done' : '') },
+      h('div', { class: 'num' }, x.done ? '✓' : i + 1), h('b', {}, x.title), h('div', { class: 'small muted', style: 'margin:4px 0 8px' }, x.text),
+      !x.done && (x.go ? h('a', { class: 'btn sm primary', href: x.go }, x.cta) : h('button', { class: 'btn sm primary', onclick: () => openComposer() }, x.cta)))))));
+  // attention
+  const att = [];
+  if (d.attention.failed) att.push(['❌', `${d.attention.failed} post(s) failed this week`, '#/posts?s=failed']);
+  if (d.attention.approvals) att.push(['🕒', `${d.attention.approvals} post(s) need approval`, '#/posts?s=approval']);
+  if (d.attention.accountErrors) att.push(['🔌', `${d.attention.accountErrors} account(s) need to reconnect`, '#/accounts']);
+  if (d.attention.expiring) att.push(['⏳', `${d.attention.expiring} login(s) expire within 7 days`, '#/accounts']);
+  if (att.length) main.append(h('div', { class: 'card attention', style: 'margin-bottom:16px' }, h('b', {}, 'Needs your attention'), att.map(([ic, t, href]) => h('a', { class: 'row', href, style: 'padding:6px 0;color:inherit;text-decoration:none' }, ic, ' ', t, h('span', { class: 'muted' }, ' →')))));
+  // stats
+  main.append(h('div', { class: 'grid g4' }, [['Audience', d.stats.followers, '#/analytics'], ['Published (7 days)', d.stats.publishedWeek, '#/posts?s=published'], ['Engagement (7 days)', d.stats.engagementWeek, '#/analytics'], ['Scheduled', d.stats.scheduled, '#/planner']].map(([l, v, href]) => h('a', { class: 'card kpi', href, style: 'text-decoration:none;color:inherit' }, h('div', { class: 'l' }, l), h('div', { class: 'v' }, fmtN(v))))));
+  // channels + upcoming
+  const row = h('div', { class: 'grid g2', style: 'margin-top:16px' });
+  row.append(h('div', { class: 'card' }, h('div', { class: 'row between' }, h('h3', { style: 'margin:0' }, 'Your channels'), h('a', { href: '#/accounts', class: 'small' }, 'Manage →')),
+    S.networks.map((n) => { const accs = byNet[n.id]; return h('div', { class: 'row between', style: 'padding:8px 0;border-bottom:1px solid var(--line)' },
+      h('div', { class: 'row' }, netBadge(n.id), h('b', {}, n.name), accs.length ? accs.map((a) => h('span', { class: 'small muted' }, a.handle, a.sandbox ? ' (sandbox)' : '')) : h('span', { class: 'small muted' }, 'not connected')),
+      accs.length ? h('span', { class: `pill ${accs.every((a) => a.status === 'active') ? 'st-published' : 'st-failed'}` }, accs.every((a) => a.status === 'active') ? 'connected' : 'needs attention')
+        : can('admin') && h('a', { class: 'btn sm', href: '#/accounts' }, 'Connect')); })));
+  row.append(h('div', { class: 'card' }, h('div', { class: 'row between' }, h('h3', { style: 'margin:0' }, 'Coming up'), h('a', { href: '#/planner', class: 'small' }, 'Calendar →')),
+    d.upcoming.length ? d.upcoming.map((p) => h('div', { class: 'row', style: 'padding:8px 0;border-bottom:1px solid var(--line);cursor:pointer', onclick: () => openComposer(p) }, h('span', { class: 'small', style: 'width:130px' }, fmtDT(p.scheduled_at)), h('span', { class: 'dots' }, p.targets.map((t) => h('i', { style: `background:${netInfo(t.network).color}` }))), h('span', { class: 'small', style: 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:300px' }, p.body)))
+      : h('div', { class: 'muted', style: 'padding:12px 0' }, 'Nothing scheduled. ', can('contributor') && h('a', { href: '#/growth' }, 'Get ideas from the Growth AI →'))));
+  main.append(row);
+}
+
+// ---------- growth strategist ----------
+async function viewGrowth(main) {
+  const [prof, latest] = await Promise.all([api('GET', B('/growth/profile')), api('GET', B('/growth/strategy/latest'))]);
+  main.append(h('div', { class: 'top' }, h('div', {}, h('h1', {}, '🚀 Growth AI'), h('div', { class: 'muted' }, 'Your niche + your real results + live trends → the posts most likely to grow your audience.'))));
+  // profile
+  const f = {
+    niche: h('input', { type: 'text', value: prof.niche, placeholder: 'e.g. AI tools for small business marketing' }),
+    audience: h('input', { type: 'text', value: prof.audience, placeholder: 'e.g. founders and marketers at small companies' }),
+    goals: h('input', { type: 'text', value: prof.goals }), tone: h('input', { type: 'text', value: prof.tone }),
+    keywords: h('input', { type: 'text', value: prof.keywords.join(', '), placeholder: 'ai, marketing, automation' }),
+    geo: h('input', { type: 'text', value: prof.geo, maxlength: 2, style: 'width:70px' }), language: h('input', { type: 'text', value: prof.language, style: 'width:140px' }),
+  };
+  const sandbox = h('input', { type: 'checkbox', checked: prof.sandboxTrends });
+  const saveProfile = async () => api('PUT', B('/growth/profile'), { niche: f.niche.value, audience: f.audience.value, goals: f.goals.value, tone: f.tone.value, keywords: f.keywords.value, geo: f.geo.value.toUpperCase(), language: f.language.value, sandboxTrends: sandbox.checked });
+  main.append(h('details', { class: 'card', open: !prof.niche }, h('summary', { style: 'cursor:pointer;font-weight:700' }, prof.niche ? `Your niche: ${prof.niche}` : 'Step 1: describe your niche'),
+    h('div', { class: 'grid g2' }, h('div', {}, h('label', {}, 'Niche'), f.niche, h('label', {}, 'Audience'), f.audience, h('label', {}, 'Keywords (comma separated)'), f.keywords, h('div', { class: 'help' }, 'Trends that mention these get highlighted.')),
+      h('div', {}, h('label', {}, 'Goal'), f.goals, h('label', {}, 'Tone of voice'), f.tone, h('div', { class: 'row' }, h('div', {}, h('label', {}, 'Country'), f.geo), h('div', {}, h('label', {}, 'Language'), f.language)),
+        S.me.features.sandbox && h('label', { class: 'row', style: 'font-weight:500;margin-top:12px' }, sandbox, 'Use sandbox trend data (for demos)'))),
+    can('editor') && h('button', { class: 'btn primary', style: 'margin-top:12px', onclick: async () => { try { await saveProfile(); toast('Niche saved'); render(); } catch (x) { toast(x.message, true); } } }, 'Save niche')));
+  const body = h('div');
+  main.append(body);
+  const out = h('div');
+  const runBtn = can('contributor') && h('button', { class: 'btn primary', onclick: async (e) => {
+    e.target.disabled = true; e.target.textContent = 'Analysing your posts and today\'s trends…';
+    try { if (can('editor')) await saveProfile(); const r = await api('POST', B('/growth/strategy'), {}); drawPlan(out, r); toast(`${r.ideas.length} post ideas ready`); }
+    catch (x) { toast(x.message, true); } finally { e.target.disabled = false; e.target.textContent = '✨ Generate my growth plan'; }
+  } }, '✨ Generate my growth plan');
+  body.append(h('div', { class: 'row between', style: 'margin:18px 0 8px' }, h('h2', { style: 'margin:0' }, 'Growth plan'), runBtn), out);
+  if (latest) drawPlan(out, latest); else out.append(h('div', { class: 'card empty' }, prof.niche ? 'Click “Generate my growth plan”.' : 'Describe your niche above, then generate your plan.'));
+  // live sections
+  const perfBox = h('div', { class: 'card' }, h('div', { class: 'muted' }, 'Loading your performance…'));
+  const trendBox = h('div', { class: 'card' }, h('div', { class: 'muted' }, 'Fetching live trends…'));
+  body.append(h('div', { class: 'grid g2', style: 'margin-top:16px;align-items:start' }, perfBox, trendBox));
+  api('GET', B('/growth/analysis')).then((a) => fill(perfBox, h('h3', { style: 'margin-top:0' }, 'What works for you'),
+    h('div', { class: 'small muted' }, `Based on ${a.measured} measured posts of ${a.posts} in the last ${a.days} days · confidence: ${a.confidence}`),
+    a.insights.map((i) => h('div', { class: 'insight' }, h('b', {}, i.title), h('div', { class: 'small muted' }, i.evidence))),
+    a.top.length ? [h('h4', {}, 'Your top posts'), a.top.slice(0, 3).map((p) => h('div', { class: 'small', style: 'padding:6px 0;border-bottom:1px solid var(--line)' }, netBadge(p.network), ' ', p.text.slice(0, 120), h('div', { class: 'muted' }, `♥ ${fmtN(p.likes)} · ↻ ${fmtN(p.reposts)} · 💬 ${fmtN(p.replies)}`, safeUrl(p.url) && [' · ', h('a', { href: safeUrl(p.url), target: '_blank', rel: 'noopener noreferrer' }, 'open ↗')])))] : null))
+    .catch((x) => fill(perfBox, h('div', { class: 'err' }, x.message)));
+  api('GET', B('/growth/trends')).then((t) => fill(trendBox, h('div', { class: 'row between' }, h('h3', { style: 'margin:0' }, t.relevant.length ? 'Trending in your niche' : 'Trending now'), t.sandbox ? h('span', { class: 'badge-sandbox' }, 'SANDBOX DATA') : h('span', { class: 'pill st-published' }, 'LIVE')),
+    h('div', { class: 'small muted', style: 'margin:4px 0 8px' }, t.sources.map((s) => `${s.ok ? '✓' : '✗'} ${s.name}${s.ok ? ` (${s.count})` : `: ${s.error}`}`).join(' · ')),
+    (t.relevant.length ? t.relevant : t.items).slice(0, 12).map((i) => h('div', { class: 'trend' },
+      h('div', { class: 'row between' }, h('a', { href: i.url, target: '_blank', rel: 'noopener noreferrer', style: 'font-weight:600;color:inherit' }, i.title.slice(0, 140)), h('span', { class: 'pill' }, i.sourceName.split(' ')[0])),
+      h('div', { class: 'small muted' }, [i.metric ? `${fmtN(Number(String(i.metric).replace(/\D/g, '')) || i.metric)}${String(i.metric).includes('+') ? '+' : ''} ${i.metricLabel}` : null, i.context, i.matched?.length ? `matches: ${i.matched.join(', ')}` : null].filter(Boolean).join(' · ')),
+      can('contributor') && h('button', { class: 'btn ghost sm', onclick: () => openComposer({ body: `${i.title}\n\n` }) }, 'Write about this →'))),
+    !t.items.length && h('div', { class: 'muted' }, 'No trend source answered. If this server has no internet access, enable sandbox data above or deploy it.')))
+    .catch((x) => fill(trendBox, h('div', { class: 'err' }, x.message)));
+}
+function drawPlan(out, r) {
+  const accountsFor = (net) => S.accounts.filter((a) => a.network === net && a.status === 'active');
+  fill(out, 
+    h('div', { class: 'card plan-head' },
+      h('div', { class: 'row between' }, h('b', {}, r.source === 'claude' ? '✨ AI strategy (Claude)' : '⚙️ Rules-based strategy'), h('span', { class: 'small muted' }, `${fmtDT(r.generatedAt)} · from ${r.basedOn.posts} of your posts and ${r.basedOn.trends} trends${r.basedOn.sandboxTrends ? ' (sandbox)' : ''}`)),
+      h('p', {}, r.summary), r.positioning && h('p', { class: 'small' }, h('b', {}, 'Positioning: '), r.positioning),
+      r.pillars?.length ? h('div', { class: 'row' }, r.pillars.map((p) => h('span', { class: 'pill', title: p.why }, p.name))) : null),
+    h('div', { class: 'ideas' }, r.ideas.map((i, idx) => h('div', { class: 'card idea' },
+      h('div', { class: 'row between' }, h('span', { class: 'row' }, netBadge(i.network), h('b', {}, i.title)), h('span', { class: 'score', title: 'Expected organic reach (1–100)' }, i.score)),
+      h('div', { class: 'small muted', style: 'margin:4px 0' }, [i.format, i.best_time].filter(Boolean).join(' · ')),
+      i.why_now && h('div', { class: 'small' }, h('b', {}, 'Why now: '), i.why_now),
+      i.trend && h('div', { class: 'small' }, '📈 ', h('a', { href: safeUrl(i.trend.url), target: '_blank', rel: 'noopener noreferrer' }, i.trend.title.slice(0, 80)), ` · ${i.trend.source}`, i.trend.sandbox ? ' (sandbox)' : ''),
+      h('div', { class: 'draft' }, i.draft), i.trimmed && h('div', { class: 'small', style: 'color:var(--warn)' }, 'Shortened to fit the network limit.'),
+      i.hashtags?.length ? h('div', { class: 'small muted' }, i.hashtags.join(' ')) : null,
+      can('contributor') && h('div', { class: 'row', style: 'margin-top:8px' },
+        h('button', { class: 'btn sm primary', onclick: () => openComposer({ body: i.draft + (i.hashtags?.length && !i.draft.includes(i.hashtags[0]) ? `\n\n${i.hashtags.join(' ')}` : ''), targets: accountsFor(i.network).map((a) => ({ account_id: a.id })) }) }, 'Use this draft'),
+        h('button', { class: 'btn sm', onclick: () => { navigator.clipboard?.writeText(i.draft); toast('Copied'); } }, 'Copy'))))),
+    r.next_7_days?.length ? h('div', { class: 'card', style: 'margin-top:12px' }, h('b', {}, 'Next 7 days'), r.next_7_days.map((d) => h('div', { class: 'row small', style: 'padding:3px 0' }, h('b', { style: 'width:100px' }, d.day), netBadge(r.ideas[d.idea].network), r.ideas[d.idea].title))) : null);
 }
 
 // ---------- planner (calendar) ----------
@@ -221,7 +329,7 @@ function openComposer(post = {}) {
   function draw(full = true) {
     const sel = S.accounts.filter((a) => st.selected.has(a.id));
     if (full) {
-      left.replaceChildren(
+      fill(left, 
         h('label', { style: 'margin-top:0' }, 'Publish to'),
         S.accounts.length ? h('div', { class: 'acct-pick' }, S.accounts.map((a) => h('button', { type: 'button', class: st.selected.has(a.id) ? 'on' : '', title: `${netInfo(a.network).name} ${a.handle}${a.status !== 'active' ? ' (needs reconnect)' : ''}`,
           onclick: () => { st.selected.has(a.id) ? st.selected.delete(a.id) : st.selected.add(a.id); draw(); validate(); } }, avatar(a, 24), h('span', { class: 'small' }, a.handle), a.sandbox && h('span', { class: 'badge-sandbox' }, 'sandbox'))))
@@ -240,7 +348,7 @@ function openComposer(post = {}) {
     // problems + previews refresh on every validation
     const probs = left.querySelector('.problems'); if (probs) probs.remove();
     if (st.errors.length) left.append(h('ul', { class: 'problems' }, st.errors.map((e) => h('li', {}, e.message))));
-    right.replaceChildren(h('div', { class: 'row between' }, h('b', {}, 'Preview'), h('span', { class: 'small muted' }, 'Approximate look')),
+    fill(right, h('div', { class: 'row between' }, h('b', {}, 'Preview'), h('span', { class: 'small muted' }, 'Approximate look')),
       ...(sel.length ? sel.map((a) => { const text = st.overrides[a.id] || st.body; const n = netInfo(a.network); const limit = st.media.length && n.captionLimit ? n.captionLimit : n.limit; const cnt = countText(a.network, text);
         return h('div', { class: 'preview', style: `border-top:3px solid ${n.color}` }, h('div', { class: 'who' }, avatar(a), h('div', {}, h('b', {}, a.display_name || a.handle), h('div', { class: 'small muted' }, `${n.name} · ${a.handle}`)), h('span', { class: `counter ${cnt > limit ? 'over' : ''}`, style: 'margin-left:auto' }, `${cnt}/${limit}`)),
           h('div', { class: 'txt' }, text || h('span', { class: 'muted' }, 'Your text appears here')),
@@ -248,7 +356,7 @@ function openComposer(post = {}) {
           st.media.length && !n.media.max ? h('div', { class: 'small', style: 'color:var(--warn)' }, `${n.name}: media not supported yet, remove it or unselect this account.`) : null,
           n.costNote ? h('div', { class: 'small muted', style: 'margin-top:6px' }, '💲 ' + n.costNote) : null); })
         : [h('div', { class: 'empty' }, 'Pick at least one account.')]));
-    footer.replaceChildren(
+    fill(footer, 
       h('div', { class: 'row' }, post.id && h('span', { class: 'small muted' }, 'Status: ', pill(post.status)), post.review_note && h('span', { class: 'small', style: 'color:var(--warn)' }, `Reviewer: ${post.review_note}`), !reviewer && can('contributor') && h('span', { class: 'small muted' }, 'An editor approves your posts before they go out.')),
       editable ? h('div', { class: 'row' },
         h('input', { type: 'datetime-local', value: st.when, style: 'width:auto', onchange: (e) => { st.when = e.target.value; } }),
@@ -408,7 +516,7 @@ async function connectForm(box, n) {
       ? h('div', { class: 'row', style: 'margin-top:8px' }, h('button', { class: 'btn primary', onclick: () => startOAuth(n.id) }, `Log in with ${n.name}`), h('span', { class: 'small muted' }, `Asks for: ${n.oauth.scopes.join(', ')}`))
       : h('div', { class: 'small', style: 'margin-top:6px' }, 'Not set up on this server yet. In your developer app, add this callback URL: ', h('code', {}, n.oauth.redirectUri), `. Then set ${n.oauth.env.join(' and ')} on the server and restart.`),
     S.me.features.sandbox && h('div', { style: 'margin-top:8px' }, h('button', { class: 'btn sm', onclick: () => startOAuth(n.id, true) }, `Try the login with the sandbox`)));
-  box.replaceChildren(h('div', { style: 'margin-top:16px;max-width:620px' },
+  fill(box, h('div', { style: 'margin-top:16px;max-width:620px' },
     h('h3', {}, `Connect ${n.name}`),
     oauthBlock,
     n.needsPublicUrl && h('p', { class: 'small', style: 'color:var(--warn)' }, `Instagram downloads your images from ${S.me.features.publicUrl}. That address must be public HTTPS on a real deployment.`),
@@ -453,7 +561,7 @@ async function viewTeam(main) {
         try {
           const r = await api('POST', B('/invites'), { role: role.value, email: email.value || undefined });
           const link = h('input', { type: 'text', value: r.link, readonly: true, onclick: (e) => e.target.select() });
-          out.replaceChildren(h('p', { class: 'small' }, `Send this link to them. It works once and expires in ${r.expires_in_days} days. Metricook does not send emails yet.`), link, h('button', { class: 'btn sm', style: 'margin-top:6px', onclick: () => { navigator.clipboard?.writeText(r.link); toast('Link copied'); } }, 'Copy link'));
+          fill(out, h('p', { class: 'small' }, `Send this link to them. It works once and expires in ${r.expires_in_days} days. Metricook does not send emails yet.`), link, h('button', { class: 'btn sm', style: 'margin-top:6px', onclick: () => { navigator.clipboard?.writeText(r.link); toast('Link copied'); } }, 'Copy link'));
         } catch (x) { toast(x.message, true); }
       } }, 'Create invite link')), out,
       t.invites.length ? h('div', { style: 'margin-top:12px' }, h('b', { class: 'small' }, 'Open invites'), t.invites.map((i) => h('div', { class: 'row small', style: 'padding:4px 0' }, pill(i.role), i.email || 'no email', h('span', { class: 'muted' }, `expires ${fmtDT(i.expires_at)}`), h('button', { class: 'btn ghost sm', onclick: async () => { await api('DELETE', B(`/invites/${i.id}`)); render(); } }, 'Revoke')))) : null));
@@ -470,7 +578,7 @@ async function viewSettings(main) {
   const tz = h('select', {}, tzs.map((z) => h('option', { value: z, selected: z === S.brand.tz }, z)));
   const color = h('input', { type: 'color', value: S.brand.color });
   const slotBox = h('div');
-  const drawSlots = () => slotBox.replaceChildren(h('div', { class: 'grid', style: 'grid-template-columns:repeat(7,1fr);gap:8px' }, [1, 2, 3, 4, 5, 6, 0].map((wd) => h('div', {},
+  const drawSlots = () => fill(slotBox, h('div', { class: 'grid', style: 'grid-template-columns:repeat(7,1fr);gap:8px' }, [1, 2, 3, 4, 5, 6, 0].map((wd) => h('div', {},
     h('b', { class: 'small' }, WD[wd]),
     slots.filter((s) => s.weekday === wd).sort((a, b) => a.minute_of_day - b.minute_of_day).map((s) => h('div', { class: 'row small', style: 'margin:4px 0' }, `${String(Math.floor(s.minute_of_day / 60)).padStart(2, '0')}:${String(s.minute_of_day % 60).padStart(2, '0')}`, h('button', { class: 'btn ghost sm', onclick: () => { slots.splice(slots.indexOf(s), 1); drawSlots(); } }, '×'))),
     h('input', { type: 'time', style: 'font-size:12px;padding:4px', onchange: (e) => { const [hh, mm] = e.target.value.split(':').map(Number); if (!slots.some((s) => s.weekday === wd && s.minute_of_day === hh * 60 + mm)) slots.push({ weekday: wd, minute_of_day: hh * 60 + mm }); drawSlots(); } })))));
@@ -484,4 +592,4 @@ async function viewSettings(main) {
         h('button', { class: 'btn primary', style: 'margin-top:12px', onclick: async () => { await api('PUT', B('/queue'), { slots }); toast('Queue saved'); render(); } }, 'Save queue'))));
 }
 
-boot().catch((e) => { $app.replaceChildren(h('div', { class: 'boot' }, `Could not start: ${e.message}`)); });
+boot().catch((e) => { fill($app, h('div', { class: 'boot' }, `Could not start: ${e.message}`)); });

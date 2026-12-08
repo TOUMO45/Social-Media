@@ -9,6 +9,7 @@ import { config } from './config.js';
 import { nextQueueSlot, isValidTz, localParts } from './time.js';
 import { rewrite } from './ai.js';
 import { createHash } from 'node:crypto';
+import { readProfile, cleanProfile, analyze, trends, strategy } from './growth.js';
 
 export const ROLES = ['viewer', 'contributor', 'editor', 'admin', 'owner'];
 const rank = (r) => ROLES.indexOf(r);
@@ -21,6 +22,13 @@ export function createApi(db, scheduler) {
   const r = router();
   const q = (sql) => db.prepare(sql);
   const loginAttempts = new Map(); // ip -> {n, until}
+  const aiUse = new Map(); // user -> timestamps (last hour); AI calls cost money
+  function aiBudget(uid, max = Number(process.env.AI_CALLS_PER_HOUR || 40)) {
+    const now = Date.now(); const arr = (aiUse.get(uid) || []).filter((t) => now - t < 3600e3);
+    if (arr.length >= max) throw new HttpError(429, `AI limit reached (${max} per hour). Try again later.`);
+    arr.push(now); aiUse.set(uid, arr);
+  }
+  setInterval(() => { const now = Date.now(); for (const [k, v] of loginAttempts) if (v.until < now) loginAttempts.delete(k); }, 10 * 60e3).unref();
 
   // ---------- helpers ----------
   const sessionCookie = (token, maxAge) => `mc_session=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${config.publicUrl.startsWith('https') ? '; Secure' : ''}`;
@@ -245,7 +253,9 @@ export function createApi(db, scheduler) {
     auth(ctx);
     const m = q('SELECT md.* FROM media md JOIN brand_members bm ON bm.brand_id=md.brand_id WHERE md.id=? AND bm.user_id=?').get(ctx.params.id, ctx.user.id);
     if (!m) throw new HttpError(404, 'Not found');
-    brand(ctx, m.brand_id, 'contributor');
+    brand(ctx, m.brand_id, 'editor');
+    const inUse = q(`SELECT COUNT(*) n FROM posts WHERE brand_id=? AND status IN ('scheduled','publishing','pending_approval','draft') AND media_ids LIKE ?`).get(m.brand_id, `%"${m.id}"%`).n;
+    if (inUse) throw new HttpError(409, `This file is used by ${inUse} draft or upcoming post(s). Remove it from them first.`);
     q('DELETE FROM media WHERE id=?').run(m.id);
     try { unlinkSync(join(config.mediaDir, m.id)); } catch { /* gone */ }
     return { ok: true };
@@ -269,6 +279,11 @@ export function createApi(db, scheduler) {
     return { errors };
   });
   function savePost(ctx, b, body, existing, opts = {}) {
+    // Re-read synchronously: the publisher may have started this post while the request body was uploading.
+    if (existing) {
+      const cur = q('SELECT status FROM posts WHERE id=?').get(existing.id);
+      if (!cur || cur.status !== existing.status) throw new HttpError(409, 'This post changed while you were editing (it may be publishing). Reload and try again.');
+    }
     const { text, mediaIds, targets, errors } = validateDraft(b, body);
     let action = body.action || 'draft';
     if (!['draft', 'schedule', 'now', 'queue'].includes(action)) throw new HttpError(400, 'Unknown action');
@@ -348,7 +363,8 @@ export function createApi(db, scheduler) {
     auth(ctx); const p = ownedPost(ctx, ctx.params.id, 'editor');
     if (p.status !== 'pending_approval') throw new HttpError(409, 'This post is not waiting for approval');
     const { note } = await readJson(ctx.req);
-    q(`UPDATE posts SET status='draft', review_note=?, reviewed_by=?, updated_at=? WHERE id=?`).run(String(note || '').slice(0, 1000) || null, ctx.user.id, nowIso(), p.id);
+    const n = q(`UPDATE posts SET status='draft', review_note=?, reviewed_by=?, updated_at=? WHERE id=? AND status='pending_approval'`).run(String(note || '').slice(0, 1000) || null, ctx.user.id, nowIso(), p.id).changes;
+    if (!n) throw new HttpError(409, 'This post is no longer waiting for approval');
     log(p.brand_id, ctx.user, 'approval', `Sent a post back to draft${note ? `: ${String(note).slice(0, 200)}` : ''}`);
     return postView(q('SELECT * FROM posts WHERE id=?').get(p.id));
   });
@@ -357,7 +373,8 @@ export function createApi(db, scheduler) {
     if (!['draft', 'scheduled'].includes(p.status)) throw new HttpError(409, 'Only drafts and scheduled posts can be moved');
     const d = new Date((await readJson(ctx.req)).scheduled_at);
     if (isNaN(d) || d.getTime() < Date.now() - 60000) throw new HttpError(400, 'Pick a future time');
-    q('UPDATE posts SET scheduled_at=?, updated_at=? WHERE id=?').run(d.toISOString(), nowIso(), p.id);
+    const n = q(`UPDATE posts SET scheduled_at=?, updated_at=? WHERE id=? AND status IN ('draft','scheduled')`).run(d.toISOString(), nowIso(), p.id).changes;
+    if (!n) throw new HttpError(409, 'This post started publishing and can no longer be moved');
     return postView(q('SELECT * FROM posts WHERE id=?').get(p.id));
   });
   r.delete('/api/posts/:id', async (ctx) => {
@@ -460,10 +477,64 @@ export function createApi(db, scheduler) {
   // ---------- AI ----------
   r.post('/api/ai/rewrite', async (ctx) => {
     auth(ctx);
+    if (!q(`SELECT 1 FROM brand_members WHERE user_id=? AND role!='viewer'`).get(ctx.user.id)) throw new HttpError(403, 'Viewers cannot use AI tools');
+    aiBudget(ctx.user.id);
     const { text, network, tone } = await readJson(ctx.req);
     if (!String(text || '').trim()) throw new HttpError(400, 'Write something first');
     try { return await rewrite({ text: String(text).slice(0, 10000), network, tone: String(tone || '').slice(0, 100) || undefined }); }
     catch (e) { throw new HttpError(502, e.message); }
+  });
+
+  // ---------- AI growth strategist ----------
+  r.get('/api/brands/:bid/growth/profile', async (ctx) => { auth(ctx); const b = brand(ctx, ctx.params.bid); return readProfile(b); });
+  r.put('/api/brands/:bid/growth/profile', async (ctx) => {
+    auth(ctx); const b = brand(ctx, ctx.params.bid, 'editor');
+    const prof = cleanProfile(await readJson(ctx.req));
+    q('UPDATE brands SET profile_json=? WHERE id=?').run(JSON.stringify(prof), b.id);
+    return prof;
+  });
+  r.get('/api/brands/:bid/growth/analysis', async (ctx) => { auth(ctx); const b = brand(ctx, ctx.params.bid); return analyze(db, b); });
+  r.get('/api/brands/:bid/growth/trends', async (ctx) => { auth(ctx); const b = brand(ctx, ctx.params.bid); return trends(readProfile(b)); });
+  r.post('/api/brands/:bid/growth/strategy', async (ctx) => {
+    auth(ctx); const b = brand(ctx, ctx.params.bid, 'contributor');
+    aiBudget(ctx.user.id, Number(process.env.STRATEGY_RUNS_PER_HOUR || 6));
+    const prof = readProfile(b);
+    const nets = q(`SELECT DISTINCT network FROM accounts WHERE brand_id=? AND status='active'`).all(b.id).map((a) => a.network);
+    const [perf, trend] = [analyze(db, b), await trends(prof)];
+    let out;
+    try { out = await strategy({ prof, perf, trend, networks: nets, brandTz: b.tz }); } catch (e) { throw new HttpError(502, e.message); }
+    const run = { ...out, generatedAt: nowIso(), basedOn: { posts: perf.posts, measured: perf.measured, confidence: perf.confidence, trends: trend.items.length, relevantTrends: trend.relevant.length, sandboxTrends: trend.sandbox, sources: trend.sources } };
+    q('INSERT INTO strategy_runs(id,brand_id,created_by,source,output_json) VALUES(?,?,?,?,?)').run(newId(), b.id, ctx.user.id, out.source, JSON.stringify(run));
+    log(b.id, ctx.user, 'growth', `Generated a growth plan (${out.source}, ${out.ideas.length} ideas)`);
+    return run;
+  });
+  r.get('/api/brands/:bid/growth/strategy/latest', async (ctx) => {
+    auth(ctx); const b = brand(ctx, ctx.params.bid);
+    const row = q('SELECT output_json FROM strategy_runs WHERE brand_id=? ORDER BY created_at DESC LIMIT 1').get(b.id);
+    return row ? JSON.parse(row.output_json) : null;
+  });
+  r.get('/api/brands/:bid/home', async (ctx) => {
+    auth(ctx); const b = brand(ctx, ctx.params.bid);
+    const now = nowIso(); const weekAgo = new Date(Date.now() - 7 * 864e5).toISOString();
+    const accounts = q('SELECT * FROM accounts WHERE brand_id=?').all(b.id).map(accountView);
+    const count = (sql, ...a) => q(sql).get(...a).n;
+    return {
+      accounts,
+      upcoming: q(`SELECT * FROM posts WHERE brand_id=? AND status='scheduled' AND scheduled_at>=? ORDER BY scheduled_at LIMIT 5`).all(b.id, now).map(postView),
+      stats: {
+        scheduled: count(`SELECT COUNT(*) n FROM posts WHERE brand_id=? AND status='scheduled'`, b.id),
+        publishedWeek: count(`SELECT COUNT(*) n FROM post_targets t JOIN accounts a ON a.id=t.account_id WHERE a.brand_id=? AND t.status='published' AND t.published_at>=?`, b.id, weekAgo),
+        engagementWeek: q(`SELECT COALESCE(SUM(COALESCE(likes,0)+COALESCE(reposts,0)+COALESCE(replies,0)),0) n FROM post_targets t JOIN accounts a ON a.id=t.account_id WHERE a.brand_id=? AND t.status='published' AND t.published_at>=?`).get(b.id, weekAgo).n,
+        followers: accounts.reduce((s, a) => s + (a.followers || 0), 0),
+      },
+      attention: {
+        failed: count(`SELECT COUNT(*) n FROM posts WHERE brand_id=? AND status IN ('failed','partial') AND updated_at>=?`, b.id, weekAgo),
+        approvals: count(`SELECT COUNT(*) n FROM posts WHERE brand_id=? AND status='pending_approval'`, b.id),
+        accountErrors: accounts.filter((a) => a.status !== 'active').length,
+        expiring: accounts.filter((a) => a.token_expires_at && a.network !== 'x' && Date.parse(a.token_expires_at) - Date.now() < 7 * 864e5).length,
+      },
+      profileSet: !!readProfile(b).niche,
+    };
   });
 
   r.get('/api/sandbox-demo', async (ctx) => {

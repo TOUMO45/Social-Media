@@ -16,6 +16,8 @@ Plain Node.js 22, **zero npm dependencies**, SQLite built in.
 | Analytics: likes, reposts, replies, views per post, follower history, engagement by network, top posts, best-time-to-post heatmap, CSV export | Done |
 | AI: "Adapt with AI" rewrites the text for each network with Claude (needs `ANTHROPIC_API_KEY`), output checked against the limit | Done |
 | Sandbox: a mock server that copies each platform's API, so you can try everything without real accounts | Done |
+| **Home** dashboard: setup steps, channel status, what needs attention, coming up | Done |
+| **Growth AI**: analyses your own posts (what format, network and time works), pulls live trends (Google Trends, Mastodon, Bluesky, Hacker News), highlights the ones that match your niche, and writes ranked post ideas with ready drafts. Claude when `ANTHROPIC_API_KEY` is set, rules otherwise. AI output is checked: drafts cut to each network limit, invented trend links removed | Done |
 | "Log in with X" and "Log in with LinkedIn" (OAuth 2.0; X tokens refresh on their own) | Done |
 | Team roles per brand: owner, admin, editor, contributor, viewer; invite links; contributors' posts wait for an editor's approval | Done |
 
@@ -34,7 +36,7 @@ Plain Node.js 22, **zero npm dependencies**, SQLite built in.
 
 ## How it was tested
 
-`npm test` runs 16 tests. The end-to-end tests drive the real API against the mock platforms: connect all 7 networks, reject bad credentials (including a wrong X OAuth signature), validate limits, publish text and images to all 7, retry on 500, stop on 401, schedule and queue, refresh metrics, export CSV, and check that one user cannot read or change another user's data. The X OAuth 1.0a signer is checked against the official example from X's docs. Further tests cover the login flows for X (PKCE, rotating refresh tokens, two posts refreshing at once) and LinkedIn, posts with images on both, a replayed login callback, and every team role's limits.
+`npm test` runs 21 tests. The end-to-end tests drive the real API against the mock platforms: connect all 7 networks, reject bad credentials (including a wrong X OAuth signature), validate limits, publish text and images to all 7, retry on 500, stop on 401, schedule and queue, refresh metrics, export CSV, and check that one user cannot read or change another user's data. The X OAuth 1.0a signer is checked against the official example from X's docs. Further tests cover the login flows for X (PKCE, rotating refresh tokens, two posts refreshing at once) and LinkedIn, posts with images on both, a replayed login callback, and every team role's limits.
 
 **Not yet tested against the live networks.** The build machine had no access to them. The connectors follow each platform's documented API, but the first real post on each network is the true test. If one fails, the error from the network is shown on the post.
 
@@ -51,7 +53,8 @@ npm run dev          # app on http://localhost:3000, mock platforms on :4010
 cp .env.example .env # set PUBLIC_URL and APP_SECRET
 npm start
 
-npm test             # 16 tests
+npm test             # 21 tests
+npm run live-check   # checks your REAL connected accounts and the live trend sources (add -- --post "Hello" to publish a test post)
 ```
 
 Docker: `docker build -t metricook . && docker run -p 3000:3000 -v metricook-data:/data -e PUBLIC_URL=https://your.domain metricook`
