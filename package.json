@@ -1,0 +1,14 @@
+{
+  "name": "metricook",
+  "version": "0.1.0",
+  "description": "Self-hosted social media scheduler, publisher and analytics (Metricool/Buffer-style).",
+  "type": "module",
+  "private": true,
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning src/server.js",
+    "mock": "node --disable-warning=ExperimentalWarning mock/server.js",
+    "dev": "MOCK_MODE=1 node --disable-warning=ExperimentalWarning src/dev.js",
+    "test": "node --disable-warning=ExperimentalWarning --test test/*.test.js"
+  }
+}

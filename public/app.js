@@ -1,0 +1,412 @@
+// Metricook web client. Plain ES modules, no build step. All user content is rendered with textContent.
+const S = { me: null, brand: null, networks: [], planned: [], accounts: [], view: 'planner', cal: { mode: 'month', date: new Date() } };
+const $app = document.getElementById('app');
+const WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const INITIAL = { bluesky: 'B', mastodon: 'M', telegram: 'T', x: 'X', linkedin: 'in', facebook: 'f', instagram: 'IG', tiktok: 'TT', youtube: 'YT', pinterest: 'P', threads: '@', gbp: 'G' };
+
+// ---------- tiny DOM helper ----------
+function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k.startsWith('on')) el.addEventListener(k.slice(2).toLowerCase(), v);
+    else if (k === 'class') el.className = v;
+    else if (k === 'style') el.style.cssText = v;
+    else if (k === 'value') el.value = v;
+    else if (k === 'checked' || k === 'disabled' || k === 'selected') el[k] = !!v;
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  for (const c of kids.flat(Infinity)) if (c != null && c !== false) el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  return el;
+}
+const netInfo = (id) => S.networks.find((n) => n.id === id) || S.planned.find((n) => n.id === id) || { name: id, color: '#888' };
+const netBadge = (id) => h('span', { class: 'net', style: `background:${netInfo(id).color || '#888'}`, title: netInfo(id).name }, INITIAL[id] || id[0].toUpperCase());
+const avatar = (a, sz = 34) => h('span', { class: 'avatar' }, a.avatar ? h('img', { src: a.avatar, alt: '', referrerpolicy: 'no-referrer', style: `width:${sz}px;height:${sz}px` }) : h('span', { class: 'av', style: `width:${sz}px;height:${sz}px;font-size:${Math.round(sz/2.6)}px;background:${netInfo(a.network).color}` }, (a.display_name || a.handle || '?')[0].toUpperCase()), netBadge(a.network));
+const safeUrl = (u) => (/^https?:\/\//i.test(u || '') ? u : null);
+const pill = (st) => h('span', { class: `pill st-${st}` }, st);
+const fmtDT = (iso) => iso ? new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '—';
+const fmtN = (n) => n == null ? '—' : Intl.NumberFormat(undefined, { notation: n > 9999 ? 'compact' : 'standard' }).format(n);
+function toast(msg, bad) { const t = h('div', { class: 'toast' + (bad ? ' bad' : '') }, msg); document.getElementById('toasts').append(t); setTimeout(() => t.remove(), bad ? 7000 : 3500); }
+function countText(net, s) {
+  if (net === 'bluesky') { let n = 0; for (const _ of new Intl.Segmenter().segment(s)) n++; return n; }
+  if (net === 'x') return [...s.replace(/https?:\/\/\S+/g, 'x'.repeat(23))].reduce((n, ch) => n + (ch.codePointAt(0) > 0x10ff ? 2 : 1), 0);
+  return [...s].length;
+}
+
+// ---------- API ----------
+async function api(method, path, body, opts = {}) {
+  const headers = { 'x-metricook': '1' };
+  let payload = body;
+  if (body !== undefined && !(body instanceof Blob)) { headers['content-type'] = 'application/json'; payload = JSON.stringify(body); }
+  Object.assign(headers, opts.headers || {});
+  const res = await fetch(path, { method, headers, body: payload, credentials: 'same-origin' });
+  const data = res.headers.get('content-type')?.includes('json') ? await res.json() : await res.text();
+  if (res.status === 401 && path !== '/api/auth/login' && path !== '/api/me') { S.me = null; renderAuth(); }
+  if (!res.ok) throw Object.assign(new Error(data?.error || `Error ${res.status}`), { data, status: res.status });
+  return data;
+}
+const B = (p = '') => `/api/brands/${S.brand.id}${p}`;
+
+// ---------- boot ----------
+async function boot() {
+  const nets = await api('GET', '/api/networks'); S.networks = nets.networks; S.planned = nets.planned;
+  try { S.me = await api('GET', '/api/me'); } catch { return renderAuth(); }
+  const saved = localStorage.getItem('mc_brand');
+  S.brand = S.me.brands.find((b) => b.id === saved) || S.me.brands[0];
+  await loadAccounts();
+  window.addEventListener('hashchange', route);
+  route();
+}
+async function loadAccounts() { S.accounts = await api('GET', B('/accounts')); }
+function route() { S.view = (location.hash.replace('#/', '') || 'planner').split('?')[0]; render(); }
+
+// ---------- auth ----------
+function renderAuth(mode = 'login') {
+  const err = h('div', { class: 'err' });
+  const email = h('input', { type: 'email', autocomplete: 'email', required: true });
+  const pw = h('input', { type: 'password', autocomplete: mode === 'login' ? 'current-password' : 'new-password', required: true, minlength: mode === 'login' ? 1 : 10 });
+  const name = h('input', { type: 'text', autocomplete: 'name' });
+  const submit = async (e) => {
+    e.preventDefault(); err.textContent = '';
+    try {
+      await api('POST', `/api/auth/${mode}`, mode === 'login' ? { email: email.value, password: pw.value } : { email: email.value, password: pw.value, name: name.value });
+      boot();
+    } catch (x) { err.textContent = x.message; }
+  };
+  $app.replaceChildren(h('div', { class: 'auth' }, h('form', { class: 'card', onsubmit: submit },
+    h('div', { class: 'logo', style: 'color:var(--ink);margin:0' }, h('img', { src: '/favicon.svg', alt: '' }), 'Metricook'),
+    h('h1', {}, mode === 'login' ? 'Welcome back' : 'Create your workspace'),
+    h('p', { class: 'muted' }, 'Plan, publish and measure every social account from one calendar.'),
+    mode === 'signup' && [h('label', {}, 'Name'), name],
+    h('label', {}, 'Email'), email, h('label', {}, 'Password'), pw,
+    mode === 'signup' && h('div', { class: 'help' }, 'At least 10 characters.'),
+    err,
+    h('div', { class: 'row between', style: 'margin-top:16px' },
+      h('button', { class: 'btn primary', type: 'submit' }, mode === 'login' ? 'Sign in' : 'Create account'),
+      h('button', { class: 'btn ghost', type: 'button', onclick: () => renderAuth(mode === 'login' ? 'signup' : 'login') }, mode === 'login' ? 'Create an account' : 'I have an account')))));
+  email.focus();
+}
+
+// ---------- shell ----------
+function render() {
+  const nav = [['planner', '🗓', 'Planner'], ['posts', '📝', 'Posts'], ['analytics', '📈', 'Analytics'], ['accounts', '🔗', 'Accounts'], ['settings', '⚙️', 'Settings']];
+  const main = h('main', { class: 'main' });
+  $app.replaceChildren(h('div', { class: 'layout' },
+    h('aside', { class: 'side' },
+      h('div', { class: 'logo' }, h('img', { src: '/favicon.svg', alt: '' }), 'Metricook'),
+      h('select', { class: 'brand-select', 'aria-label': 'Brand', onchange: async (e) => {
+        if (e.target.value === '__new') { const n = prompt('Brand name'); if (n) { const b = await api('POST', '/api/brands', { name: n, tz: Intl.DateTimeFormat().resolvedOptions().timeZone }); S.me.brands.push(b); S.brand = b; } }
+        else S.brand = S.me.brands.find((b) => b.id === e.target.value);
+        localStorage.setItem('mc_brand', S.brand.id); await loadAccounts(); render();
+      } }, S.me.brands.map((b) => h('option', { value: b.id, selected: b.id === S.brand.id }, b.name)), h('option', { value: '__new' }, '+ New brand')),
+      h('button', { class: 'btn primary', style: 'margin:10px 0;justify-content:center', onclick: () => openComposer() }, '+ Create post'),
+      h('nav', { class: 'nav' }, nav.map(([id, ic, label]) => h('a', { href: `#/${id}`, class: S.view === id ? 'on' : '' }, ic, ' ', label))),
+      h('div', { class: 'grow' }),
+      h('div', { class: 'me' }, S.me.user.email, h('br'), h('a', { href: '#', style: 'color:#8e91b0', onclick: async (e) => { e.preventDefault(); await api('POST', '/api/auth/logout', {}); S.me = null; renderAuth(); } }, 'Sign out'))),
+    main));
+  const views = { planner: viewPlanner, posts: viewPosts, analytics: viewAnalytics, accounts: viewAccounts, settings: viewSettings };
+  (views[S.view] || viewPlanner)(main).catch((e) => { main.append(h('div', { class: 'card err' }, e.message)); });
+}
+
+// ---------- planner (calendar) ----------
+async function viewPlanner(main) {
+  const c = S.cal; const d = new Date(c.date);
+  let start, end;
+  if (c.mode === 'month') { start = new Date(d.getFullYear(), d.getMonth(), 1); start.setDate(start.getDate() - ((start.getDay() + 6) % 7)); end = new Date(start); end.setDate(end.getDate() + 42); }
+  else { start = new Date(d.getFullYear(), d.getMonth(), d.getDate() - ((d.getDay() + 6) % 7)); end = new Date(start); end.setDate(end.getDate() + 7); }
+  const posts = await api('GET', B(`/posts?from=${start.toISOString()}&to=${end.toISOString()}`));
+  const title = c.mode === 'month' ? d.toLocaleDateString(undefined, { month: 'long', year: 'numeric' }) : `Week of ${start.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`;
+  const shift = (n) => { const x = new Date(c.date); if (c.mode === 'month') x.setMonth(x.getMonth() + n); else x.setDate(x.getDate() + 7 * n); c.date = x; render(); };
+  main.append(h('div', { class: 'top' },
+    h('div', { class: 'row' }, h('h1', {}, title), h('button', { class: 'btn sm', onclick: () => shift(-1) }, '‹'), h('button', { class: 'btn sm', onclick: () => { c.date = new Date(); render(); } }, 'Today'), h('button', { class: 'btn sm', onclick: () => shift(1) }, '›')),
+    h('div', { class: 'row' }, h('div', { class: 'seg' }, ['month', 'week'].map((m) => h('button', { class: c.mode === m ? 'on' : '', onclick: () => { c.mode = m; render(); } }, m[0].toUpperCase() + m.slice(1)))))));
+  if (!S.accounts.length) main.append(h('div', { class: 'card', style: 'margin-bottom:14px' }, h('b', {}, 'Start by connecting an account. '), h('a', { href: '#/accounts' }, 'Connect Bluesky, Mastodon, Telegram, X, LinkedIn, Facebook or Instagram →')));
+  main.append(h('div', { class: 'cal-head' }, ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((x) => h('div', {}, x))));
+  const grid = h('div', { class: 'cal' });
+  const today = new Date().toDateString();
+  for (let i = 0; i < (c.mode === 'month' ? 42 : 7); i++) {
+    const day = new Date(start); day.setDate(start.getDate() + i);
+    const dayPosts = posts.filter((p) => new Date(p.scheduled_at || p.created_at).toDateString() === day.toDateString()).sort((a, b) => (a.scheduled_at || '').localeCompare(b.scheduled_at || ''));
+    const cell = h('div', { class: `day${c.mode === 'month' && day.getMonth() !== d.getMonth() ? ' out' : ''}${day.toDateString() === today ? ' today' : ''}`, style: c.mode === 'week' ? 'min-height:420px' : '' },
+      h('div', { class: 'n' }, day.getDate(), h('button', { class: 'add', title: 'New post this day', onclick: () => { const t = new Date(day); t.setHours(10, 0, 0, 0); if (t < new Date()) t.setTime(Date.now() + 3600e3); openComposer({ scheduled_at: t.toISOString() }); } }, '+')),
+      dayPosts.map((p) => {
+        const movable = ['draft', 'scheduled'].includes(p.status);
+        return h('div', { class: `chip ${p.status}`, draggable: movable ? 'true' : null, title: `${p.status} · ${fmtDT(p.scheduled_at)}\n${p.body}`,
+          ondragstart: (e) => e.dataTransfer.setData('text/plain', p.id), onclick: () => openComposer(p) },
+        h('span', { class: 'dots' }, p.targets.map((t) => h('i', { style: `background:${netInfo(t.network).color}` }))),
+        h('b', {}, p.scheduled_at ? new Date(p.scheduled_at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }) : 'draft'),
+        h('span', { class: 't' }, p.body || '(media)'));
+      }));
+    cell.addEventListener('dragover', (e) => { e.preventDefault(); cell.classList.add('drop'); });
+    cell.addEventListener('dragleave', () => cell.classList.remove('drop'));
+    cell.addEventListener('drop', async (e) => {
+      e.preventDefault(); cell.classList.remove('drop');
+      const p = posts.find((x) => x.id === e.dataTransfer.getData('text/plain')); if (!p) return;
+      const old = new Date(p.scheduled_at || Date.now() + 3600e3); const t = new Date(day); t.setHours(old.getHours(), old.getMinutes(), 0, 0);
+      try { await api('PATCH', `/api/posts/${p.id}/reschedule`, { scheduled_at: t.toISOString() }); toast(`Moved to ${fmtDT(t.toISOString())}`); render(); } catch (x) { toast(x.message, true); }
+    });
+    grid.append(cell);
+  }
+  main.append(grid);
+}
+
+// ---------- posts list ----------
+async function viewPosts(main) {
+  const tab = new URLSearchParams(location.hash.split('?')[1]).get('s') || 'scheduled';
+  const map = { scheduled: 'scheduled,publishing', drafts: 'draft', published: 'published,partial', failed: 'failed,partial' };
+  const [posts, activity] = await Promise.all([api('GET', B(`/posts?status=${map[tab]}`)), api('GET', B('/activity'))]);
+  if (tab === 'scheduled') posts.reverse();
+  main.append(h('div', { class: 'top' }, h('h1', {}, 'Posts'),
+    h('div', { class: 'seg' }, Object.keys(map).map((k) => h('button', { class: tab === k ? 'on' : '', onclick: () => { location.hash = `#/posts?s=${k}`; } }, k[0].toUpperCase() + k.slice(1))))));
+  const table = h('table', {}, h('tr', {}, h('th', {}, 'When'), h('th', {}, 'Post'), h('th', {}, 'Channels'), h('th', {}, 'Results'), h('th', {})));
+  for (const p of posts) {
+    table.append(h('tr', { class: 'post-row' },
+      h('td', { class: 'small' }, pill(p.status), h('div', { style: 'margin-top:4px' }, fmtDT(p.published_at || p.scheduled_at))),
+      h('td', {}, h('div', { class: 'body' }, p.body.length > 280 ? p.body.slice(0, 280) + '…' : p.body), p.media.length ? h('div', { class: 'small muted' }, `📎 ${p.media.length} media`) : null),
+      h('td', {}, p.targets.map((t) => h('div', { class: 'row small', style: 'margin-bottom:4px' }, netBadge(t.network), t.handle, pill(t.status),
+        safeUrl(t.remote_url) && h('a', { href: safeUrl(t.remote_url), target: '_blank', rel: 'noopener noreferrer' }, 'open ↗'),
+        t.error && h('div', { class: 'small', style: 'color:var(--bad);width:100%' }, t.error)))),
+      h('td', { class: 'small', style: 'white-space:nowrap;min-width:190px' }, p.targets.filter((t) => t.metrics_at).map((t) => h('div', {}, `${INITIAL[t.network]}: ♥ ${fmtN(t.likes)} · ↻ ${fmtN(t.reposts)} · 💬 ${fmtN(t.replies)}${t.views != null ? ` · 👁 ${fmtN(t.views)}` : ''}`))),
+      h('td', { class: 'row' },
+        ['draft', 'scheduled', 'failed'].includes(p.status) && h('button', { class: 'btn sm', onclick: () => openComposer(p) }, 'Edit'),
+        ['failed', 'partial'].includes(p.status) && h('button', { class: 'btn sm', onclick: async () => { try { await api('POST', `/api/posts/${p.id}/retry`, {}); toast('Retrying failed channels'); setTimeout(render, 1500); } catch (x) { toast(x.message, true); } } }, 'Retry'),
+        h('button', { class: 'btn sm', onclick: async () => { const d = await api('POST', `/api/posts/${p.id}/duplicate`, {}); openComposer(d); } }, 'Duplicate'),
+        p.status !== 'publishing' && h('button', { class: 'btn sm danger', onclick: async () => { if (!confirm('Delete this post from Metricook?')) return; const r = await api('DELETE', `/api/posts/${p.id}`); if (r.note) toast(r.note); render(); } }, 'Delete'))));
+  }
+  main.append(h('div', { class: 'card' }, posts.length ? table : h('div', { class: 'empty' }, 'Nothing here yet.')));
+  main.append(h('div', { class: 'card', style: 'margin-top:16px' }, h('h3', { style: 'margin-top:0' }, 'Activity'),
+    activity.length ? activity.map((a) => h('div', { class: 'row small', style: 'padding:4px 0;border-bottom:1px solid var(--line)' }, h('span', { class: 'muted', style: 'width:150px' }, fmtDT(a.at)), pill(a.kind), a.detail)) : h('div', { class: 'muted' }, 'No activity yet.')));
+}
+
+// ---------- composer ----------
+function openComposer(post = {}) {
+  const editable = !post.id || ['draft', 'scheduled', 'failed'].includes(post.status);
+  const st = {
+    body: post.body || '', media: [...(post.media || [])],
+    selected: new Set((post.targets || []).map((t) => t.account_id)),
+    overrides: Object.fromEntries((post.targets || []).filter((t) => t.body_override).map((t) => [t.account_id, t.body_override])),
+    tab: 'all', errors: [], when: post.scheduled_at ? toLocalInput(post.scheduled_at) : toLocalInput(new Date(Date.now() + 3600e3).toISOString()),
+  };
+  if (!post.id && S.accounts.length && !st.selected.size) S.accounts.filter((a) => a.status === 'active').forEach((a) => st.selected.add(a.id));
+  const bg = h('div', { class: 'modal-bg', onclick: (e) => { if (e.target === bg) close(); } });
+  const close = () => { bg.remove(); document.removeEventListener('keydown', esc); };
+  const esc = (e) => { if (e.key === 'Escape') close(); };
+  document.addEventListener('keydown', esc);
+  const left = h('div'); const right = h('div'); const footer = h('div', { class: 'modal-f' });
+  let vtimer;
+  const payload = (action) => ({ body: st.body, media_ids: st.media.map((m) => m.id), action, scheduled_at: action === 'schedule' || action === 'draft' ? new Date(st.when).toISOString() : undefined,
+    targets: [...st.selected].map((id) => ({ account_id: id, body_override: st.overrides[id] || null })) });
+  const validate = () => { clearTimeout(vtimer); vtimer = setTimeout(async () => { try { st.errors = (await api('POST', B('/validate'), payload('draft'))).errors; } catch (e) { st.errors = [{ message: e.message }]; } draw(false); }, 250); };
+
+  function draw(full = true) {
+    const sel = S.accounts.filter((a) => st.selected.has(a.id));
+    if (full) {
+      left.replaceChildren(
+        h('label', { style: 'margin-top:0' }, 'Publish to'),
+        S.accounts.length ? h('div', { class: 'acct-pick' }, S.accounts.map((a) => h('button', { type: 'button', class: st.selected.has(a.id) ? 'on' : '', title: `${netInfo(a.network).name} ${a.handle}${a.status !== 'active' ? ' (needs reconnect)' : ''}`,
+          onclick: () => { st.selected.has(a.id) ? st.selected.delete(a.id) : st.selected.add(a.id); draw(); validate(); } }, avatar(a, 24), h('span', { class: 'small' }, a.handle), a.sandbox && h('span', { class: 'badge-sandbox' }, 'sandbox'))))
+          : h('div', { class: 'muted' }, 'No accounts yet. ', h('a', { href: '#/accounts', onclick: close }, 'Connect one')),
+        h('div', { class: 'tabs' }, h('button', { class: st.tab === 'all' ? 'on' : '', onclick: () => { st.tab = 'all'; draw(); } }, 'Main text'),
+          sel.map((a) => h('button', { class: st.tab === a.id ? 'on' : '', onclick: () => { st.tab = a.id; draw(); } }, netBadge(a.network), ' ', a.handle, st.overrides[a.id] ? ' ✎' : ''))),
+        editorFor(st.tab),
+        h('label', {}, 'Media'),
+        h('div', { class: 'row' }, h('label', { class: 'btn sm', style: 'margin:0;font-weight:600' }, '📎 Add images or video', h('input', { type: 'file', accept: 'image/jpeg,image/png,image/gif,image/webp,video/mp4', multiple: true, style: 'display:none', onchange: upload })), h('span', { class: 'small muted' }, 'The first file is the cover. Add alt text for accessibility.')),
+        h('div', { class: 'thumbs' }, st.media.map((m, i) => h('div', { class: 'thumb' },
+          m.mime.startsWith('video') ? h('div', { style: 'width:84px;height:84px;border-radius:8px;background:#222;color:#fff;display:grid;place-items:center' }, '▶') : h('img', { src: `/m/${m.id}`, alt: m.alt || '' }),
+          h('button', { title: 'Remove', onclick: () => { st.media.splice(i, 1); draw(); validate(); } }, '×'),
+          h('input', { placeholder: 'Alt text', value: m.alt || '', onchange: async (e) => { m.alt = e.target.value; await api('PATCH', `/api/media/${m.id}`, { alt: m.alt }); } })))),
+        aiBox());
+    }
+    // problems + previews refresh on every validation
+    const probs = left.querySelector('.problems'); if (probs) probs.remove();
+    if (st.errors.length) left.append(h('ul', { class: 'problems' }, st.errors.map((e) => h('li', {}, e.message))));
+    right.replaceChildren(h('div', { class: 'row between' }, h('b', {}, 'Preview'), h('span', { class: 'small muted' }, 'Approximate look')),
+      ...(sel.length ? sel.map((a) => { const text = st.overrides[a.id] || st.body; const n = netInfo(a.network); const limit = st.media.length && n.captionLimit ? n.captionLimit : n.limit; const cnt = countText(a.network, text);
+        return h('div', { class: 'preview', style: `border-top:3px solid ${n.color}` }, h('div', { class: 'who' }, avatar(a), h('div', {}, h('b', {}, a.display_name || a.handle), h('div', { class: 'small muted' }, `${n.name} · ${a.handle}`)), h('span', { class: `counter ${cnt > limit ? 'over' : ''}`, style: 'margin-left:auto' }, `${cnt}/${limit}`)),
+          h('div', { class: 'txt' }, text || h('span', { class: 'muted' }, 'Your text appears here')),
+          st.media.length && n.media.max ? h('div', { class: 'imgs' }, st.media.slice(0, n.media.max).map((m) => m.mime.startsWith('video') ? h('div', { style: 'background:#222;border-radius:8px;aspect-ratio:1' }) : h('img', { src: `/m/${m.id}`, alt: '' }))) : null,
+          st.media.length && !n.media.max ? h('div', { class: 'small', style: 'color:var(--warn)' }, `${n.name}: media not supported yet, remove it or unselect this account.`) : null,
+          n.costNote ? h('div', { class: 'small muted', style: 'margin-top:6px' }, '💲 ' + n.costNote) : null); })
+        : [h('div', { class: 'empty' }, 'Pick at least one account.')]));
+    footer.replaceChildren(
+      h('div', { class: 'row' }, post.id && h('span', { class: 'small muted' }, 'Status: ', pill(post.status))),
+      editable ? h('div', { class: 'row' },
+        h('input', { type: 'datetime-local', value: st.when, style: 'width:auto', onchange: (e) => { st.when = e.target.value; } }),
+        h('button', { class: 'btn', onclick: () => save('draft') }, 'Save draft'),
+        h('button', { class: 'btn', onclick: () => save('queue') }, 'Add to queue'),
+        h('button', { class: 'btn', onclick: () => save('schedule') }, 'Schedule'),
+        h('button', { class: 'btn primary', onclick: () => save('now') }, 'Publish now'))
+        : h('div', { class: 'row' }, h('span', { class: 'small muted' }, 'Published posts cannot be edited.'), h('button', { class: 'btn', onclick: async () => { close(); openComposer(await api('POST', `/api/posts/${post.id}/duplicate`, {})); } }, 'Duplicate as new')));
+  }
+  function editorFor(tab) {
+    if (tab === 'all') {
+      const ta = h('textarea', { placeholder: 'What do you want to share?', rows: 7, value: st.body, oninput: (e) => { st.body = e.target.value; draw(false); validate(); } });
+      setTimeout(() => ta.focus(), 0);
+      return ta;
+    }
+    const a = S.accounts.find((x) => x.id === tab);
+    return h('div', {}, h('div', { class: 'help' }, `Custom text for ${a.handle} only. Leave empty to use the main text.`),
+      h('textarea', { rows: 7, placeholder: st.body, value: st.overrides[a.id] || '', oninput: (e) => { if (e.target.value) st.overrides[a.id] = e.target.value; else delete st.overrides[a.id]; draw(false); validate(); } }));
+  }
+  function aiBox() {
+    const box = h('div', { class: 'ai-box' });
+    const nets = [...new Set(S.accounts.filter((a) => st.selected.has(a.id)).map((a) => a.network))];
+    box.append(h('div', { class: 'row between' }, h('b', {}, '✨ Adapt with AI'), h('span', { class: 'small muted' }, S.me.features.ai ? 'Claude rewrites your text per network' : 'Rules mode: set ANTHROPIC_API_KEY for AI')),
+      h('div', { class: 'row', style: 'margin-top:6px' }, nets.map((n) => h('button', { class: 'btn sm', onclick: async () => {
+        if (!st.body.trim()) return toast('Write the main text first', true);
+        box.querySelectorAll('.s,.ai-note').forEach((x) => x.remove());
+        box.append(h('div', { class: 'ai-note small muted' }, 'Thinking…'));
+        try {
+          const r = await api('POST', '/api/ai/rewrite', { text: st.body, network: n });
+          box.querySelectorAll('.ai-note').forEach((x) => x.remove());
+          if (r.note) box.append(h('div', { class: 'ai-note small muted' }, r.note));
+          r.suggestions.forEach((s) => box.append(h('div', { class: 's' }, s, h('div', { class: 'row', style: 'margin-top:6px' }, h('button', { class: 'btn sm', onclick: () => {
+            for (const a of S.accounts.filter((x) => x.network === n && st.selected.has(x.id))) st.overrides[a.id] = s;
+            draw(); validate(); toast(`Applied to ${netInfo(n).name}`);
+          } }, `Use for ${netInfo(n).name}`)))));
+        } catch (e) { box.querySelectorAll('.ai-note').forEach((x) => x.remove()); toast(e.message, true); }
+      } }, netBadge(n), ' ', netInfo(n).name))));
+    return box;
+  }
+  async function upload(e) {
+    for (const f of e.target.files) {
+      try { const m = await api('POST', B('/media'), f, { headers: { 'content-type': 'application/octet-stream', 'x-filename': f.name.replace(/[^\w.\- ]/g, '_') } }); st.media.push(m); }
+      catch (x) { toast(`${f.name}: ${x.message}`, true); }
+    }
+    draw(); validate();
+  }
+  async function save(action) {
+    try {
+      const body = payload(action);
+      const p = post.id ? await api('PUT', `/api/posts/${post.id}`, body) : await api('POST', B('/posts'), body);
+      const msg = { draft: 'Draft saved', queue: `Queued for ${fmtDT(p.scheduled_at)}`, schedule: `Scheduled for ${fmtDT(p.scheduled_at)}`, now: 'Publishing now…' }[action];
+      toast(msg); close(); render();
+      if (action === 'now') pollPost(p.id);
+    } catch (x) {
+      if (x.data?.errors) { st.errors = x.data.errors; draw(false); }
+      toast(x.message, true);
+    }
+  }
+  bg.append(h('div', { class: 'modal', role: 'dialog', 'aria-label': 'Composer' },
+    h('div', { class: 'modal-h' }, h('b', {}, post.id ? (editable ? 'Edit post' : 'Post details') : 'Create post'), h('button', { class: 'btn ghost', onclick: close, 'aria-label': 'Close' }, '✕')),
+    h('div', { class: 'modal-b' }, left, right), footer));
+  document.body.append(bg);
+  draw(); if (st.selected.size || st.body) validate();
+}
+function toLocalInput(iso) { const d = new Date(iso); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); }
+async function pollPost(id, n = 0) {
+  const p = await api('GET', `/api/posts/${id}`).catch(() => null);
+  if (!p) return;
+  if (p.status === 'publishing' && n < 40) return setTimeout(() => pollPost(id, n + 1), 1500);
+  if (p.status === 'published') toast('✅ Published to ' + p.targets.map((t) => netInfo(t.network).name).join(', '));
+  else if (p.status !== 'publishing') toast(`Post ${p.status}: ` + p.targets.filter((t) => t.error).map((t) => `${netInfo(t.network).name}: ${t.error}`).join('; '), true);
+  if (['planner', 'posts'].includes(S.view)) render();
+}
+
+// ---------- analytics ----------
+async function viewAnalytics(main) {
+  const days = Number(new URLSearchParams(location.hash.split('?')[1]).get('d')) || 30;
+  const a = await api('GET', B(`/analytics?days=${days}`));
+  main.append(h('div', { class: 'top' }, h('h1', {}, 'Analytics'),
+    h('div', { class: 'row' }, h('div', { class: 'seg' }, [7, 30, 90].map((d) => h('button', { class: d === days ? 'on' : '', onclick: () => { location.hash = `#/analytics?d=${d}`; } }, `${d} days`))),
+      h('button', { class: 'btn', onclick: async (e) => { e.target.disabled = true; try { const r = await api('POST', B('/metrics/refresh'), {}); const bad = r.results.filter((x) => !x.ok); toast(bad.length ? `Refreshed with ${bad.length} error(s): ${bad[0].error}` : 'Metrics refreshed', !!bad.length); render(); } catch (x) { toast(x.message, true); e.target.disabled = false; } } }, '↻ Refresh'),
+      h('a', { class: 'btn', href: B('/export.csv') }, '⬇ CSV'))));
+  main.append(h('div', { class: 'grid g4' }, [['Posts published', a.totals.posts], ['Engagements', a.totals.engagement], ['Likes', a.totals.likes], ['Audience (all accounts)', a.totals.followers]].map(([l, v]) => h('div', { class: 'card kpi' }, h('div', { class: 'l' }, l), h('div', { class: 'v' }, fmtN(v))))));
+  const row = h('div', { class: 'grid g2', style: 'margin-top:16px' });
+  // followers
+  row.append(h('div', { class: 'card' }, h('h3', { style: 'margin-top:0' }, 'Audience by account'),
+    a.accounts.length ? a.accounts.map((ac) => h('div', { class: 'row', style: 'margin:8px 0' }, netBadge(ac.network), h('span', { style: 'width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap' }, ac.handle), h('b', { style: 'width:70px' }, fmtN(ac.followers)), sparkline(ac.history.map((x) => x.followers)))) : h('div', { class: 'muted' }, 'Connect accounts to track followers.')));
+  // engagement by network
+  const maxE = Math.max(1, ...a.byNetwork.map((n) => n.engagement));
+  row.append(h('div', { class: 'card' }, h('h3', { style: 'margin-top:0' }, 'Engagement by network'),
+    a.byNetwork.length ? a.byNetwork.sort((x, y) => y.engagement - x.engagement).map((n) => h('div', { style: 'margin:10px 0' },
+      h('div', { class: 'row between small' }, h('span', { class: 'row' }, netBadge(n.network), netInfo(n.network).name), h('span', { class: 'muted' }, `${n.posts} posts · ♥ ${fmtN(n.likes)} · ↻ ${fmtN(n.reposts)} · 💬 ${fmtN(n.replies)}${n.views ? ` · 👁 ${fmtN(n.views)}` : ''}`)),
+      h('div', { class: 'bar', style: `width:${Math.max(2, (n.engagement / maxE) * 100)}%;background:${netInfo(n.network).color};margin-top:4px` }))) : h('div', { class: 'muted' }, 'No published posts in this period.')));
+  main.append(row);
+  // best time heatmap
+  const vals = a.heatmap.flat().filter((v) => v != null); const max = Math.max(1, ...vals);
+  const heat = h('div', { class: 'heat' }, h('div', { class: 'lbl' }), Array.from({ length: 24 }, (_, i) => h('div', { class: 'lbl' }, i % 3 === 0 ? i : '')));
+  [1, 2, 3, 4, 5, 6, 0].forEach((wd) => { heat.append(h('div', { class: 'lbl' }, WD[wd])); a.heatmap[wd].forEach((v, hr) => heat.append(h('div', { title: v == null ? 'No posts' : `${WD[wd]} ${hr}:00 · avg ${v} engagements`, style: v == null ? '' : `background:rgba(109,94,252,${0.15 + 0.85 * (v / max)})` }))); });
+  main.append(h('div', { class: 'card', style: 'margin-top:16px' }, h('div', { class: 'row between' }, h('h3', { style: 'margin:0' }, 'Best time to post'), h('span', { class: 'small muted' }, `Average engagement per post, ${a.tz} time. Built from your own results.`)),
+    a.bestTimes.length ? h('p', {}, 'Top slots: ', a.bestTimes.slice(0, 3).map((b, i) => h('b', {}, `${i ? ', ' : ''}${WD[b.weekday]} ${String(b.hour).padStart(2, '0')}:00 (${b.avg})`))) : h('p', { class: 'muted' }, 'Publish a few posts and refresh metrics to learn your best times.'), heat));
+  // top posts
+  const t = h('table', {}, h('tr', {}, h('th', {}, 'Post'), h('th', {}, 'Network'), h('th', {}, '♥'), h('th', {}, '↻'), h('th', {}, '💬'), h('th', {}, '👁'), h('th', {})));
+  a.top.forEach((p) => t.append(h('tr', {}, h('td', { style: 'max-width:420px' }, p.body.slice(0, 140)), h('td', {}, netBadge(p.network), ' ', p.handle), h('td', {}, fmtN(p.likes)), h('td', {}, fmtN(p.reposts)), h('td', {}, fmtN(p.replies)), h('td', {}, fmtN(p.views)), h('td', {}, safeUrl(p.url) && h('a', { href: safeUrl(p.url), target: '_blank', rel: 'noopener noreferrer' }, 'open ↗')))));
+  main.append(h('div', { class: 'card', style: 'margin-top:16px' }, h('h3', { style: 'margin-top:0' }, 'Top posts'), a.top.length ? t : h('div', { class: 'muted' }, 'No data yet.')));
+  main.append(h('p', { class: 'small muted' }, 'Telegram and LinkedIn do not give per-post metrics through the APIs available without review. X metrics refresh at most every 6 hours because X bills each read.'));
+}
+function sparkline(vals) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); svg.setAttribute('width', '120'); svg.setAttribute('height', '28');
+  if (vals.length < 2) { svg.setAttribute('height', '0'); return svg; }
+  const mn = Math.min(...vals); const mx = Math.max(...vals); const span = mx - mn || 1;
+  const pts = vals.map((v, i) => `${(i / (vals.length - 1)) * 118 + 1},${27 - ((v - mn) / span) * 25}`).join(' ');
+  const pl = document.createElementNS('http://www.w3.org/2000/svg', 'polyline'); pl.setAttribute('points', pts); pl.setAttribute('fill', 'none'); pl.setAttribute('stroke', '#6d5efc'); pl.setAttribute('stroke-width', '2');
+  svg.append(pl); return svg;
+}
+
+// ---------- accounts ----------
+async function viewAccounts(main) {
+  await loadAccounts();
+  main.append(h('div', { class: 'top' }, h('h1', {}, 'Accounts')));
+  const list = h('div', { class: 'card' });
+  if (!S.accounts.length) list.append(h('div', { class: 'empty' }, 'No accounts connected yet. Pick a network below.'));
+  for (const a of S.accounts) list.append(h('div', { class: 'row between', style: 'padding:10px 0;border-bottom:1px solid var(--line)' },
+    h('div', { class: 'row' }, avatar(a), h('div', {}, h('b', {}, a.display_name || a.handle), ' ', a.sandbox && h('span', { class: 'badge-sandbox' }, 'sandbox'), h('div', { class: 'small muted' }, `${netInfo(a.network).name} · ${a.handle} · ${fmtN(a.followers)} followers`),
+      a.status !== 'active' && h('div', { class: 'small', style: 'color:var(--bad)' }, `Needs reconnect: ${a.last_error || ''}`))),
+    h('div', { class: 'row' }, h('span', { class: `pill ${a.status === 'active' ? 'st-published' : 'st-failed'}` }, a.status === 'active' ? 'connected' : 'error'),
+      h('button', { class: 'btn sm danger', onclick: async () => { if (!confirm(`Disconnect ${a.handle}? Scheduled posts for it will be removed from those posts.`)) return; await api('DELETE', `/api/accounts/${a.id}`); render(); } }, 'Disconnect'))));
+  main.append(list);
+  const form = h('div');
+  main.append(h('div', { class: 'card', style: 'margin-top:16px' }, h('h3', { style: 'margin-top:0' }, 'Connect a network'),
+    h('div', { class: 'net-grid' }, S.networks.map((n) => h('button', { onclick: (e) => { main.querySelectorAll('.net-grid button').forEach((b) => b.classList.remove('on')); e.currentTarget.classList.add('on'); connectForm(form, n); } }, netBadge(n.id), n.name)),
+      S.planned.map((n) => h('button', { class: 'soon', title: n.reason, disabled: true }, netBadge(n.id), h('span', {}, n.name, h('div', { class: 'small muted' }, 'needs platform review'))))),
+    form));
+}
+async function connectForm(box, n) {
+  const sandbox = h('input', { type: 'checkbox', checked: false });
+  const inputs = Object.fromEntries(n.fields.map((f) => [f.key, h('input', { type: f.secret ? 'password' : 'text', placeholder: f.placeholder || '', autocomplete: 'off' })]));
+  const err = h('div', { class: 'err' });
+  let demo = null;
+  box.replaceChildren(h('div', { style: 'margin-top:16px;max-width:560px' },
+    h('h3', {}, `Connect ${n.name}`),
+    n.needsPublicUrl && h('p', { class: 'small', style: 'color:var(--warn)' }, `Instagram downloads your images from ${S.me.features.publicUrl}. That address must be public HTTPS on a real deployment.`),
+    n.fields.map((f) => [h('label', {}, f.label), inputs[f.key], f.help && h('div', { class: 'help' }, f.help)]),
+    S.me.features.sandbox && h('label', { class: 'row', style: 'font-weight:500' }, sandbox, 'Use the sandbox (mock server) instead of the real network', h('button', { class: 'btn sm', type: 'button', onclick: async () => {
+      demo = demo || await fetch(`/api/sandbox-demo`).then((r) => r.ok ? r.json() : null).catch(() => null);
+      sandbox.checked = true; for (const [k, v] of Object.entries(demo?.[n.id] || {})) if (inputs[k]) inputs[k].value = v;
+    } }, 'Fill demo credentials')),
+    err,
+    h('button', { class: 'btn primary', style: 'margin-top:12px', onclick: async (e) => {
+      err.textContent = ''; e.target.disabled = true;
+      try {
+        const credentials = Object.fromEntries(Object.entries(inputs).map(([k, i]) => [k, i.value]));
+        const a = await api('POST', B('/accounts'), { network: n.id, credentials, sandbox: sandbox.checked });
+        toast(`Connected ${a.handle}`); render();
+      } catch (x) { err.textContent = x.message; e.target.disabled = false; }
+    } }, 'Connect')));
+}
+
+// ---------- settings ----------
+async function viewSettings(main) {
+  const q = await api('GET', B('/queue'));
+  const slots = q.slots.map((s) => ({ ...s }));
+  const tzs = Intl.supportedValuesOf ? Intl.supportedValuesOf('timeZone') : [S.brand.tz];
+  const name = h('input', { type: 'text', value: S.brand.name });
+  const tz = h('select', {}, tzs.map((z) => h('option', { value: z, selected: z === S.brand.tz }, z)));
+  const color = h('input', { type: 'color', value: S.brand.color });
+  const slotBox = h('div');
+  const drawSlots = () => slotBox.replaceChildren(h('div', { class: 'grid', style: 'grid-template-columns:repeat(7,1fr);gap:8px' }, [1, 2, 3, 4, 5, 6, 0].map((wd) => h('div', {},
+    h('b', { class: 'small' }, WD[wd]),
+    slots.filter((s) => s.weekday === wd).sort((a, b) => a.minute_of_day - b.minute_of_day).map((s) => h('div', { class: 'row small', style: 'margin:4px 0' }, `${String(Math.floor(s.minute_of_day / 60)).padStart(2, '0')}:${String(s.minute_of_day % 60).padStart(2, '0')}`, h('button', { class: 'btn ghost sm', onclick: () => { slots.splice(slots.indexOf(s), 1); drawSlots(); } }, '×'))),
+    h('input', { type: 'time', style: 'font-size:12px;padding:4px', onchange: (e) => { const [hh, mm] = e.target.value.split(':').map(Number); if (!slots.some((s) => s.weekday === wd && s.minute_of_day === hh * 60 + mm)) slots.push({ weekday: wd, minute_of_day: hh * 60 + mm }); drawSlots(); } })))));
+  drawSlots();
+  main.append(h('div', { class: 'top' }, h('h1', {}, 'Settings')),
+    h('div', { class: 'grid g2' },
+      h('div', { class: 'card' }, h('h3', { style: 'margin-top:0' }, 'Brand'), h('label', {}, 'Name'), name, h('label', {}, 'Time zone'), tz, h('div', { class: 'help' }, 'Queue slots and best-time analytics use this time zone.'), h('label', {}, 'Color'), color,
+        h('div', { class: 'row', style: 'margin-top:14px' }, h('button', { class: 'btn primary', onclick: async () => { const b = await api('PATCH', B(''), { name: name.value, tz: tz.value, color: color.value }); Object.assign(S.brand, b); toast('Brand saved'); render(); } }, 'Save'),
+          S.me.brands.length > 1 && h('button', { class: 'btn danger', onclick: async () => { if (!confirm(`Delete brand ${S.brand.name} with all its accounts and posts?`)) return; await api('DELETE', B('')); localStorage.removeItem('mc_brand'); boot(); } }, 'Delete brand'))),
+      h('div', { class: 'card' }, h('h3', { style: 'margin-top:0' }, 'Posting queue'), h('p', { class: 'small muted' }, `“Add to queue” puts a post in the next free slot. Next free slot: ${fmtDT(q.next)}.`), slotBox,
+        h('button', { class: 'btn primary', style: 'margin-top:12px', onclick: async () => { await api('PUT', B('/queue'), { slots }); toast('Queue saved'); render(); } }, 'Save queue'))));
+}
+
+boot().catch((e) => { $app.replaceChildren(h('div', { class: 'boot' }, `Could not start: ${e.message}`)); });
