@@ -82,7 +82,7 @@ ${rssItems.map((i) => `<item><title><![CDATA[${i.title}]]></title><link>${i.link
     }
     if (path === '/mastodon/api/v1/notifications') {
       if (bearer !== DEMO.mastodon.accessToken) return json(res, 401, { error: 'The access token is invalid' });
-      return json(res, 200, [{ id: '9001', type: 'mention', created_at: ago(30), account: { acct: 'sam@fosstodon.org', username: 'sam', display_name: 'Sam &amp; Co', avatar: 'https://mock.social/a.png' },
+      return json(res, 200, [{ id: '9001', type: 'mention', created_at: ago(30), account: { acct: 'sam@fosstodon.org', username: 'sam', display_name: 'Sam & Co', avatar: 'https://mock.social/a.png' },
         status: { id: '77001', in_reply_to_id: '1001', visibility: 'public', url: 'https://fosstodon.org/@sam/77001', created_at: ago(30), content: '<p><span class="h-card">@demo</span> Loved this &amp; shared it with my team!<br>Any template?</p>' } }]);
     }
     if (path === '/x/2/users/42/mentions') {

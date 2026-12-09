@@ -18,11 +18,16 @@ const accounts = db.prepare(`SELECT * FROM accounts WHERE sandbox=0`).all().filt
 if (!accounts.length) console.log('No real (non-sandbox) accounts found. Connect them in Metricook → Accounts first.');
 for (const a of accounts) {
   const p = providers[a.network];
+  if (postText && p.video) { rows.push([p.name, a.handle, 'post', 'SKIP', 'needs a video: post one from the composer']); }
   try {
     const creds = await freshCreds(db, a.id);
     const info = await p.connect(creds);
     rows.push([p.name, a.handle, 'login', 'PASS', `${info.handle} · ${info.followers ?? '?'} followers`]);
-    if (postText) {
+    if (p.inboxSupported) {
+      try { const items = await p.inbox({ creds, account: a }); rows.push([p.name, a.handle, 'inbox', 'PASS', `${items.length} mention(s)/comment(s) readable`]); }
+      catch (e) { rows.push([p.name, a.handle, 'inbox', 'FAIL', e.message]); }
+    }
+    if (postText && !p.video) {
       const r = await p.publish({ creds, text: postText, media: [], idempotencyKey: `live-check-${Date.now()}` });
       rows.push([p.name, a.handle, 'post', 'PASS', r.remote_url || r.remote_id]);
     }

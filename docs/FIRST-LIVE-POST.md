@@ -73,6 +73,15 @@ review and a registered business. Personal-profile posting above doesn't.
 - `403` "ACCESS_DENIED": the **Share on LinkedIn** product isn't added yet.
 - `426`: LinkedIn retired the API version. Set `LINKEDIN_VERSION` in `.env` to a newer month (YYYYMM) from LinkedIn's versioning page.
 
+## 2b. Inbox permissions (optional)
+
+The inbox reads what each login already allows. X mentions need `tweet.read` and `users.read` (already asked). Facebook comments need `pages_read_user_content` and `pages_manage_engagement` on the Page token; Instagram comments need `instagram_manage_comments`. LinkedIn and TikTok do not open comments to third-party apps without partner approval, so they are not in the inbox.
+
+## 2c. YouTube and TikTok (when you're ready)
+
+- **YouTube:** Google Cloud console → new project → enable *YouTube Data API v3* → OAuth consent screen (External, add yourself as a test user) → Credentials → OAuth client ID (Web application) with redirect URI `PUBLIC_URL/api/oauth/youtube/callback`. Put the ID and secret in `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`. Until Google audits the project, uploaded videos stay private.
+- **TikTok:** developers.tiktok.com → create an app → add *Login Kit* and *Content Posting API* (Direct Post) → redirect URI `PUBLIC_URL/api/oauth/tiktok/callback`. Put the client key and secret in `TIKTOK_CLIENT_KEY` and `TIKTOK_CLIENT_SECRET`. Until TikTok approves the audit, every post is private (SELF_ONLY). TikTok needs a public HTTPS `PUBLIC_URL` for the redirect.
+
 ## 3. Where to get help from the platforms
 
 - **X:** the developer community forum (devcommunity.x.com) and the support links inside the developer console.

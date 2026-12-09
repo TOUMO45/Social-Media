@@ -20,6 +20,10 @@ Plain Node.js 22, **zero npm dependencies**, SQLite built in.
 | **Growth AI**: analyses your own posts (what format, network and time works), pulls live trends (Google Trends, Mastodon, Bluesky, Hacker News), highlights the ones that match your niche, and writes ranked post ideas with ready drafts. Claude when `ANTHROPIC_API_KEY` is set, rules otherwise. AI output is checked: drafts cut to each network limit, invented trend links removed | Done |
 | "Log in with X" and "Log in with LinkedIn" (OAuth 2.0; X tokens refresh on their own) | Done |
 | Team roles per brand: owner, admin, editor, contributor, viewer; invite links; contributors' posts wait for an editor's approval | Done |
+| **Unified inbox**: mentions, replies and comments from X, Bluesky, Mastodon, Facebook, Instagram and YouTube in one list; reply in place, AI-suggested replies, assign to a teammate, mark done | Done |
+| **Client reports**: period-over-period comparison, highlights, per-network table, audience, top posts; one click to save as PDF | Done |
+| **Tools**: hashtag sets/snippets inserted from the composer, RSS/Atom feeds that turn new articles into drafts, a public link-in-bio page (`/bio/your-name`) | Done |
+| **Light, dark and system theme**, new sidebar, responsive layout | Done |
 
 ### Networks
 
@@ -32,11 +36,15 @@ Plain Node.js 22, **zero npm dependencies**, SQLite built in.
 | LinkedIn profile | ✅ | ✅ up to 20 | needs review | Yes: **Log in with LinkedIn** (Share on LinkedIn product) |
 | Facebook Page | ✅ | ✅ up to 10 | ✅ | Yes, for Pages you admin, in development mode |
 | Instagram business | ✅ (image required) | ✅ up to 10 (JPEG) | ✅ | Yes, in development mode; needs a public `PUBLIC_URL` |
-| TikTok, YouTube, Pinterest, Threads, Google Business | planned | | | No: platform review first |
+| YouTube | ✅ (title = first line) | MP4 video, required | ✅ views, likes, comments | **Log in with Google**; uploads are private until Google audits your API project |
+| TikTok | ✅ caption | MP4 video, required | ✅ | **Log in with TikTok**; posts are private (only you) until TikTok audits your app |
+| Pinterest, Threads, Google Business | planned | | | No: platform review first |
 
 ## How it was tested
 
-`npm test` runs 21 tests. The end-to-end tests drive the real API against the mock platforms: connect all 7 networks, reject bad credentials (including a wrong X OAuth signature), validate limits, publish text and images to all 7, retry on 500, stop on 401, schedule and queue, refresh metrics, export CSV, and check that one user cannot read or change another user's data. The X OAuth 1.0a signer is checked against the official example from X's docs. Further tests cover the login flows for X (PKCE, rotating refresh tokens, two posts refreshing at once) and LinkedIn, posts with images on both, a replayed login callback, and every team role's limits.
+`npm test` runs 25 tests. The end-to-end tests drive the real API against the mock platforms: connect all 7 networks, reject bad credentials (including a wrong X OAuth signature), validate limits, publish text and images to all 7, retry on 500, stop on 401, schedule and queue, refresh metrics, export CSV, and check that one user cannot read or change another user's data. The X OAuth 1.0a signer is checked against the official example from X's docs. Further tests cover the login flows for X (PKCE, rotating refresh tokens, two posts refreshing at once) and LinkedIn, posts with images on both, a replayed login callback, and every team role's limits.
+
+Four more tests cover YouTube and TikTok login plus video upload, the inbox on six networks (sync, dedupe, replies, roles), snippets, RSS and Atom import, the link-in-bio page (HTML escaping, unsafe links refused) and the period comparison.
 
 **Not yet tested against the live networks.** The build machine had no access to them. The connectors follow each platform's documented API, but the first real post on each network is the true test. If one fails, the error from the network is shown on the post.
 

@@ -535,7 +535,7 @@ export function createApi(db, scheduler) {
         failed: count(`SELECT COUNT(*) n FROM posts WHERE brand_id=? AND status IN ('failed','partial') AND updated_at>=?`, b.id, weekAgo),
         approvals: count(`SELECT COUNT(*) n FROM posts WHERE brand_id=? AND status='pending_approval'`, b.id),
         accountErrors: accounts.filter((a) => a.status !== 'active').length,
-        expiring: accounts.filter((a) => a.token_expires_at && a.network !== 'x' && Date.parse(a.token_expires_at) - Date.now() < 7 * 864e5).length,
+        expiring: accounts.filter((a) => a.token_expires_at && !['x', 'youtube', 'tiktok'].includes(a.network) && Date.parse(a.token_expires_at) - Date.now() < 7 * 864e5).length,
       },
       profileSet: !!readProfile(b).niche,
     };

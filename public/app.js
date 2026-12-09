@@ -23,12 +23,231 @@ function h(tag, attrs, ...kids) {
 }
 const netInfo = (id) => S.networks.find((n) => n.id === id) || S.planned.find((n) => n.id === id) || { name: id, color: '#888' };
 const netBadge = (id) => h('span', { class: 'net', style: `background:${netInfo(id).color || '#888'}`, title: netInfo(id).name }, INITIAL[id] || id[0].toUpperCase());
-const avatar = (a, sz = 34) => h('span', { class: 'avatar' }, a.avatar ? h('img', { src: a.avatar, alt: '', referrerpolicy: 'no-referrer', style: `width:${sz}px;height:${sz}px` }) : h('span', { class: 'av', style: `width:${sz}px;height:${sz}px;font-size:${Math.round(sz/2.6)}px;background:${netInfo(a.network).color}` }, (a.display_name || a.handle || '?')[0].toUpperCase()), netBadge(a.network));
+const initialAv = (name, net, sz) => h('span', { class: 'av', style: `width:${sz}px;height:${sz}px;font-size:${Math.round(sz / 2.6)}px;background:${netInfo(net).color}` }, (name || '?')[0].toUpperCase());
+/** Profile picture with a fallback to the initial when the image fails to load. */
+const pic = (url, name, net, sz = 34) => (url ? h('img', { src: url, alt: '', referrerpolicy: 'no-referrer', style: `width:${sz}px;height:${sz}px`, onerror: (e) => e.target.replaceWith(initialAv(name, net, sz)) }) : initialAv(name, net, sz));
+const avatar = (a, sz = 34) => h('span', { class: 'avatar' }, pic(a.avatar, a.display_name || a.handle, a.network, sz), netBadge(a.network));
 const safeUrl = (u) => (/^https?:\/\//i.test(u || '') ? u : null);
 const pill = (st) => h('span', { class: `pill st-${st}` }, st === 'pending_approval' ? 'needs approval' : st);
 const fmtDT = (iso) => iso ? new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '—';
 const fmtN = (n) => n == null ? '—' : Intl.NumberFormat(undefined, { notation: n > 9999 ? 'compact' : 'standard' }).format(n);
 function toast(msg, bad) { const t = h('div', { class: 'toast' + (bad ? ' bad' : '') }, msg); document.getElementById('toasts').append(t); setTimeout(() => t.remove(), bad ? 7000 : 3500); }
+// ---------- theme + icons ----------
+const THEME_KEY = 'mc_theme';
+const darkMq = matchMedia('(prefers-color-scheme: dark)');
+function applyTheme() {
+  const pref = localStorage.getItem(THEME_KEY) || 'auto';
+  document.documentElement.dataset.theme = pref === 'dark' || (pref === 'auto' && darkMq.matches) ? 'dark' : 'light';
+}
+applyTheme(); darkMq.addEventListener?.('change', applyTheme);
+const ICONS = {
+  home: '<path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M10 21v-6h4v6"/>',
+  inbox: '<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.5 5h13L22 12v7a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-7z"/>',
+  planner: '<rect x="3" y="4.5" width="18" height="16.5" rx="2"/><path d="M16 2.5v4M8 2.5v4M3 10h18"/><path d="M8 14h2M14 14h2M8 17.5h2"/>',
+  posts: '<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h5"/>',
+  growth: '<path d="M12 3l2.4 5.6L20 11l-5.6 2.4L12 19l-2.4-5.6L4 11l5.6-2.4z"/><path d="M19 3v4M21 5h-4"/>',
+  analytics: '<path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 6-7"/>',
+  report: '<path d="M6 2h9l5 5v15H6z"/><path d="M15 2v5h5"/><path d="M9 17v-3M12 17v-6M15 17v-4"/>',
+  accounts: '<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/>',
+  tools: '<path d="M14.7 6.3a4 4 0 0 0 5 5l-9.4 9.4a2.1 2.1 0 0 1-3-3z"/><path d="M14.7 6.3 17 4l3 3-2.3 2.3"/>',
+  team: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><circle cx="17.5" cy="9" r="2.5"/><path d="M17 14.5a5 5 0 0 1 4.5 5"/>',
+  settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+  moon: '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>',
+  auto: '<rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/>',
+  sync: '<path d="M21 12a9 9 0 0 1-15.5 6.2L3 16"/><path d="M3 12a9 9 0 0 1 15.5-6.2L21 8"/><path d="M21 3v5h-5M3 21v-5h5"/>',
+  print: '<path d="M6 9V2h12v7"/><rect x="2" y="9" width="20" height="9" rx="2"/><path d="M6 14h12v8H6z"/>',
+  sparkle: '<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/>',
+};
+function icon(name, size = 18) {
+  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('class', 'ic'); s.setAttribute('width', size); s.setAttribute('height', size); s.setAttribute('aria-hidden', 'true');
+  s.innerHTML = ICONS[name] || ''; return s;
+}
+function themeToggle() {
+  const pref = localStorage.getItem(THEME_KEY) || 'auto';
+  return h('div', { class: 'theme-seg', role: 'group', 'aria-label': 'Theme' }, [['light', 'sun', 'Light'], ['auto', 'auto', 'System'], ['dark', 'moon', 'Dark']].map(([v, ic, label]) =>
+    h('button', { class: pref === v ? 'on' : '', title: `${label} theme`, 'aria-pressed': String(pref === v), onclick: (e) => {
+      localStorage.setItem(THEME_KEY, v); applyTheme(); e.currentTarget.parentNode.querySelectorAll('button').forEach((b) => b.classList.remove('on')); e.currentTarget.classList.add('on');
+    } }, icon(ic, 15))));
+}
+const pct = (cur, prev) => {
+  if (!prev) return cur ? h('span', { class: 'delta up' }, 'new') : null;
+  const d = Math.round(((cur - prev) / prev) * 100);
+  return h('span', { class: `delta ${d > 0 ? 'up' : d < 0 ? 'down' : 'flat'}`, title: `Previous period: ${fmtN(prev)}` }, `${d > 0 ? '▲' : d < 0 ? '▼' : '•'} ${Math.abs(d)}%`);
+};
+const ago = (iso) => { const s = (Date.now() - Date.parse(iso)) / 1000; if (s < 60) return 'now'; if (s < 3600) return `${Math.floor(s / 60)}m`; if (s < 86400) return `${Math.floor(s / 3600)}h`; return `${Math.floor(s / 86400)}d`; };
+async function refreshInboxBadge() {
+  try {
+    const d = await api('GET', B('/inbox?status=open'));
+    const n = d.items.filter((i) => !i.is_read).length;
+    const el = document.querySelector('.nav a[href="#/inbox"] .count');
+    if (el) { el.textContent = n > 99 ? '99+' : String(n); el.style.display = n ? '' : 'none'; }
+  } catch { /* badge is optional */ }
+}
+
+// ---------- inbox ----------
+async function viewInbox(main) {
+  const qs = new URLSearchParams(location.hash.split('?')[1]);
+  const st = qs.get('s') || 'open'; const net = qs.get('n') || ''; const mine = qs.get('mine') === '1';
+  const d = await api('GET', B(`/inbox?status=${st}${net ? `&network=${net}` : ''}${mine ? '&mine=1' : ''}`));
+  const members = (await api('GET', B('/members')).catch(() => ({ members: [] }))).members;
+  const go = (o) => { const p = new URLSearchParams({ s: st, n: net, mine: mine ? '1' : '', ...o }); for (const [k, v] of [...p]) if (!v) p.delete(k); location.hash = `#/inbox?${p}`; };
+  const syncBtn = h('button', { class: 'btn', onclick: async (e) => {
+    e.currentTarget.disabled = true;
+    try { const r = await api('POST', B('/inbox/sync'), {}); const added = r.results.reduce((s, x) => s + (x.added || 0), 0); const bad = r.results.filter((x) => !x.ok);
+      toast(bad.length ? `${added} new · ${bad.length} error(s): ${bad[0].network}: ${bad[0].error}` : `${added} new message(s)`, !!bad.length); render(); }
+    catch (x) { toast(x.message, true); e.currentTarget.disabled = false; }
+  } }, icon('sync', 16), 'Sync now');
+  main.append(h('div', { class: 'top' }, h('h1', {}, 'Inbox'),
+    h('div', { class: 'row' }, h('div', { class: 'seg' }, [['open', 'Open'], ['done', 'Done'], ['all', 'All']].map(([k, l]) => h('button', { class: st === k ? 'on' : '', onclick: () => go({ s: k }) }, l))),
+      h('select', { style: 'width:auto', onchange: (e) => go({ n: e.target.value }) }, h('option', { value: '' }, 'All networks'),
+        [...new Set(d.accounts.filter((a) => a.inbox).map((a) => a.network))].map((n) => h('option', { value: n, selected: n === net }, netInfo(n).name))),
+      h('label', { class: 'row', style: 'margin:0;font-weight:550' }, h('input', { type: 'checkbox', checked: mine, onchange: (e) => go({ mine: e.target.checked ? '1' : '' }) }), 'Assigned to me'),
+      can('contributor') && syncBtn)),
+    h('p', { class: 'sub' }, 'Mentions, replies and comments from every connected network. Reply without leaving Metricook.'));
+  const supported = d.accounts.filter((a) => a.inbox);
+  if (!supported.length) {
+    main.append(h('div', { class: 'card empty' }, h('div', { class: 'big' }, '💬'), h('b', {}, 'No inbox-ready accounts yet.'), h('p', {}, 'Connect X, Bluesky, Mastodon, Facebook, Instagram or YouTube to see your mentions and comments here.'), h('a', { class: 'btn primary', href: '#/accounts' }, 'Connect an account')));
+    return;
+  }
+  const unsupported = d.accounts.filter((a) => !a.inbox);
+  if (!d.items.length) {
+    main.append(h('div', { class: 'card empty' }, h('div', { class: 'big' }, '🎉'), h('b', {}, st === 'open' ? 'Inbox zero.' : 'Nothing here.'), h('p', {}, 'New messages arrive every 10 minutes (X every 30, because X bills each read). Use Sync now to check right away.')));
+  } else {
+    const detail = h('div', { class: 'card thread' });
+    const list = h('div', { class: 'card list' });
+    let active = null;
+    const show = async (it, row) => {
+      active = it; list.querySelectorAll('.msg').forEach((m) => m.classList.remove('on')); row.classList.add('on'); row.classList.remove('unread');
+      if (!it.is_read && can('contributor')) { it.is_read = 1; api('PATCH', `/api/inbox/${it.id}`, { is_read: true }).then(refreshInboxBadge).catch(() => {}); }
+      const p = netInfo(it.network);
+      const box = h('textarea', { placeholder: `Reply as ${it.account_handle}…`, style: 'min-height:110px' });
+      const counter = h('span', { class: 'counter' });
+      const upd = () => { const n = countText(it.network, box.value); counter.textContent = `${n}/${p.limit}`; counter.classList.toggle('over', n > p.limit); };
+      box.addEventListener('input', upd); upd();
+      const sugBox = h('div');
+      fill(detail,
+        h('div', { class: 'row between' }, h('div', { class: 'row' }, h('span', { class: 'av', style: `width:40px;height:40px;font-size:16px;background:${p.color}` }, (it.author_name || it.author_handle || '?')[0].toUpperCase()),
+          h('div', {}, h('b', {}, it.author_name || it.author_handle), h('div', { class: 'small muted' }, [it.author_handle, `${p.name} ${it.kind}`, `to ${it.account_handle}`, fmtDT(it.created_at)].filter(Boolean).join(' · ')))),
+          h('div', { class: 'row' }, h('span', { class: `pill st-${it.status}` }, it.status), safeUrl(it.url) && h('a', { class: 'btn sm', href: safeUrl(it.url), target: '_blank', rel: 'noopener noreferrer' }, 'Open ↗'))),
+        h('div', { class: 'bubble' }, it.text || '(no text)'),
+        it.replied_at && h('div', { class: 'bubble mine' }, h('div', { class: 'small muted' }, `You replied ${fmtDT(it.replied_at)}`), safeUrl(it.reply_url) && h('a', { href: safeUrl(it.reply_url), target: '_blank', rel: 'noopener noreferrer' }, 'View reply ↗')),
+        can('editor') ? [box, h('div', { class: 'row between', style: 'margin-top:8px' }, counter, h('div', { class: 'row' },
+          h('button', { class: 'btn sm', onclick: async (e) => {
+            e.currentTarget.disabled = true; fill(sugBox, h('div', { class: 'small muted', style: 'margin-top:8px' }, 'Writing suggestions…'));
+            try { const r = await api('POST', `/api/inbox/${it.id}/suggest`, {});
+              fill(sugBox, h('div', { class: 'ai-box' }, h('div', { class: 'small muted' }, r.source === 'claude' ? 'AI suggestions. Click one to use it.' : 'Quick replies (set ANTHROPIC_API_KEY for AI-written ones). Click to use.'),
+                r.suggestions.map((s) => h('div', { class: 's', style: 'cursor:pointer', onclick: () => { box.value = s; upd(); box.focus(); } }, s)))); }
+            catch (x) { fill(sugBox, h('div', { class: 'err' }, x.message)); }
+            e.currentTarget.disabled = false;
+          } }, icon('sparkle', 14), 'Suggest replies'),
+          h('button', { class: 'btn primary sm', onclick: async (e) => {
+            if (!box.value.trim()) return toast('Write a reply first', true);
+            e.currentTarget.disabled = true;
+            try { await api('POST', `/api/inbox/${it.id}/reply`, { text: box.value }); toast(`Replied on ${p.name}`); render(); }
+            catch (x) { toast(x.message, true); e.currentTarget.disabled = false; }
+          } }, 'Send reply'))), sugBox] : h('p', { class: 'small muted' }, 'Editors and above can reply. You can still assign and close messages.'),
+        can('contributor') && h('div', { class: 'row', style: 'margin-top:16px;padding-top:14px;border-top:1px solid var(--line)' },
+          h('span', { class: 'small muted' }, 'Assign to'),
+          h('select', { style: 'width:auto', onchange: async (e) => { await api('PATCH', `/api/inbox/${it.id}`, { assigned_to: e.target.value || null }); it.assigned_to = e.target.value; toast('Assigned'); } },
+            h('option', { value: '' }, 'Nobody'), members.map((m) => h('option', { value: m.id, selected: m.id === it.assigned_to }, m.name))),
+          h('button', { class: 'btn sm', onclick: async () => { await api('PATCH', `/api/inbox/${it.id}`, { status: it.status === 'done' ? 'open' : 'done' }); toast(it.status === 'done' ? 'Reopened' : 'Marked done'); render(); } }, it.status === 'done' ? 'Reopen' : '✓ Mark done')));
+    };
+    for (const it of d.items) {
+      const p = netInfo(it.network);
+      const row = h('div', { class: `msg${it.is_read ? '' : ' unread'}`, tabindex: '0', onclick: () => show(it, row), onkeydown: (e) => { if (e.key === 'Enter') show(it, row); } },
+        h('span', { class: 'avatar' }, pic(it.author_avatar, it.author_name || it.author_handle, it.network), netBadge(it.network)),
+        h('div', { style: 'min-width:0;flex:1' }, h('div', { class: 'row between who' }, h('b', { style: 'font-size:13px' }, it.author_name || it.author_handle), h('span', { class: 'small muted' }, ago(it.created_at))),
+          h('div', { class: 'txt' }, it.text), h('div', { class: 'small muted', style: 'margin-top:3px' }, `${it.kind} · ${it.account_handle}`, it.assignee_name ? ` · → ${it.assignee_name}` : '', it.replied_at ? ' · replied' : '')));
+      list.append(row);
+    }
+    main.append(h('div', { class: 'inbox' }, list, detail));
+    show(d.items[0], list.firstChild);
+  }
+  if (unsupported.length) main.append(h('p', { class: 'small muted', style: 'margin-top:14px' }, `Not in the inbox: ${unsupported.map((a) => `${netInfo(a.network).name} (${a.handle})`).join(', ')}. LinkedIn and TikTok do not let third-party apps read comments without partner approval; Telegram bots only see their own chats.`));
+}
+
+// ---------- report ----------
+async function viewReport(main) {
+  const days = Number(new URLSearchParams(location.hash.split('?')[1]).get('d')) || 30;
+  const a = await api('GET', B(`/analytics?days=${days}`));
+  const range = `${new Date(Date.now() - days * 864e5).toLocaleDateString(undefined, { dateStyle: 'medium' })} – ${new Date().toLocaleDateString(undefined, { dateStyle: 'medium' })}`;
+  main.append(h('div', { class: 'top no-print' }, h('h1', {}, 'Report'),
+    h('div', { class: 'row' }, h('div', { class: 'seg' }, [7, 30, 90].map((d) => h('button', { class: d === days ? 'on' : '', onclick: () => { location.hash = `#/report?d=${d}`; } }, `${d} days`))),
+      h('button', { class: 'btn primary', onclick: () => window.print() }, icon('print', 16), 'Save as PDF / Print'))),
+    h('p', { class: 'sub no-print' }, 'A client-ready summary. Use “Save as PDF” in the print dialog to send it.'));
+  const eng = (x) => (x.likes || 0) + (x.reposts || 0) + (x.replies || 0);
+  const rate = a.totals.views ? `${((a.totals.engagement / a.totals.views) * 100).toFixed(2)}%` : '—';
+  const best = a.bestTimes[0];
+  main.append(h('div', { class: 'report' },
+    h('div', { class: 'head' }, h('div', {}, h('div', { class: 'small muted', style: 'text-transform:uppercase;letter-spacing:.08em;font-weight:700' }, 'Social media performance report'), h('h1', { style: 'margin:4px 0 0;font-size:28px' }, a.brand?.name || S.brand.name)),
+      h('div', { style: 'text-align:right' }, h('b', {}, `Last ${days} days`), h('div', { class: 'small muted' }, range))),
+    h('div', { class: 'grid g4' }, [['Posts published', a.totals.posts, a.previous?.posts], ['Engagements', a.totals.engagement, a.previous?.engagement], ['Views', a.totals.views, a.previous?.views], ['Audience', a.totals.followers]].map(([l, v, prev]) =>
+      h('div', { class: 'card kpi' }, h('div', { class: 'l' }, l), h('div', { class: 'v' }, fmtN(v), prev != null && pct(v, prev))))),
+    h('h2', {}, 'Highlights'),
+    h('ul', {},
+      h('li', {}, `${a.totals.posts} posts published across ${a.byNetwork.length} network(s), with ${fmtN(a.totals.engagement)} engagements${a.previous ? ` (previous ${days} days: ${fmtN(a.previous.engagement)})` : ''}.`),
+      a.totals.views ? h('li', {}, `Engagement rate on measured views: ${rate}.`) : null,
+      a.byNetwork.length ? h('li', {}, `Strongest network: ${netInfo([...a.byNetwork].sort((x, y) => y.engagement / (y.posts || 1) - x.engagement / (x.posts || 1))[0].network).name} by engagement per post.`) : null,
+      best ? h('li', {}, `Best time slot so far: ${WD[best.weekday]} ${String(best.hour).padStart(2, '0')}:00 (${a.tz}), averaging ${best.avg} engagements per post.`) : null,
+      a.top[0] ? h('li', {}, `Top post: “${a.top[0].body.slice(0, 90)}${a.top[0].body.length > 90 ? '…' : ''}” on ${netInfo(a.top[0].network).name} with ${eng(a.top[0])} engagements.`) : null),
+    h('h2', {}, 'By network'),
+    a.byNetwork.length ? h('table', {}, h('tr', {}, ['Network', 'Posts', 'Likes', 'Reposts', 'Replies', 'Views', 'Eng./post'].map((c) => h('th', {}, c))),
+      a.byNetwork.map((n) => h('tr', {}, h('td', {}, h('span', { class: 'row' }, netBadge(n.network), netInfo(n.network).name)), [n.posts, n.likes, n.reposts, n.replies, n.views || '—', (n.engagement / (n.posts || 1)).toFixed(1)].map((v) => h('td', {}, typeof v === 'number' ? fmtN(v) : v))))) : h('p', { class: 'muted' }, 'No published posts in this period.'),
+    h('h2', {}, 'Audience'),
+    a.accounts.length ? h('table', {}, h('tr', {}, h('th', {}, 'Account'), h('th', {}, 'Followers'), h('th', {}, 'Change'), h('th', {}, 'Trend')),
+      a.accounts.map((ac) => { const hst = ac.history.map((x) => x.followers); const ch = hst.length > 1 ? hst[hst.length - 1] - hst[0] : null;
+        return h('tr', {}, h('td', {}, h('span', { class: 'row' }, netBadge(ac.network), ac.handle)), h('td', {}, fmtN(ac.followers)), h('td', {}, ch == null ? '—' : `${ch >= 0 ? '+' : ''}${fmtN(ch)}`), h('td', {}, sparkline(hst))); })) : h('p', { class: 'muted' }, 'No accounts.'),
+    h('h2', {}, 'Top posts'),
+    a.top.length ? h('table', {}, h('tr', {}, ['Post', 'Network', 'Likes', 'Reposts', 'Replies', 'Views'].map((c) => h('th', {}, c))),
+      a.top.slice(0, 8).map((p) => h('tr', {}, h('td', { style: 'max-width:420px' }, p.body.slice(0, 120)), h('td', {}, netInfo(p.network).name), [p.likes, p.reposts, p.replies, p.views].map((v) => h('td', {}, fmtN(v)))))) : h('p', { class: 'muted' }, 'No data yet.'),
+    h('p', { class: 'small muted', style: 'margin-top:28px' }, `Generated by Metricook on ${new Date().toLocaleString()}. Figures come from each network's API; LinkedIn and Telegram do not report per-post metrics without partner access.`)));
+}
+
+// ---------- tools: snippets, RSS, link in bio ----------
+async function viewTools(main) {
+  const [snips, feeds, bioRes] = await Promise.all([api('GET', B('/snippets')), api('GET', B('/feeds')), api('GET', B('/bio'))]);
+  main.append(h('div', { class: 'top' }, h('h1', {}, 'Tools')), h('p', { class: 'sub' }, 'Reusable hashtag sets, automatic drafts from your blog, and a link-in-bio page.'));
+  // snippets
+  const sName = h('input', { type: 'text', placeholder: 'Name, e.g. “AI hashtags”' });
+  const sBody = h('textarea', { placeholder: '#ai #buildinpublic #startup', style: 'min-height:70px' });
+  const snipCard = h('div', { class: 'card' }, h('h3', { style: 'margin-top:0' }, '# Hashtag sets & snippets'), h('p', { class: 'small muted' }, 'Insert them from the composer with one click.'),
+    snips.length ? snips.map((s) => h('div', { class: 'row between', style: 'padding:8px 0;border-bottom:1px solid var(--line)' }, h('div', { style: 'min-width:0' }, h('b', {}, s.name), h('div', { class: 'small muted', style: 'white-space:pre-wrap' }, s.body)),
+      can('contributor') && h('button', { class: 'btn sm danger', onclick: async () => { await api('DELETE', `/api/snippets/${s.id}`); render(); } }, 'Delete'))) : h('div', { class: 'muted small' }, 'No snippets yet.'),
+    can('contributor') && [h('label', {}, 'New snippet'), sName, h('div', { style: 'height:6px' }), sBody,
+      h('button', { class: 'btn primary', style: 'margin-top:8px', onclick: async () => { try { await api('POST', B('/snippets'), { name: sName.value, body: sBody.value }); toast('Snippet saved'); render(); } catch (x) { toast(x.message, true); } } }, 'Save snippet')]);
+  // feeds
+  const fUrl = h('input', { type: 'url', placeholder: 'https://yourblog.com/feed.xml' });
+  const fTpl = h('textarea', { style: 'min-height:64px' }, '{title}\n\n{link}');
+  const feedCard = h('div', { class: 'card' }, h('h3', { style: 'margin-top:0' }, '⟳ RSS to drafts'), h('p', { class: 'small muted' }, 'New articles become drafts every 30 minutes, ready for you to pick accounts and schedule. A new feed imports its 3 latest articles.'),
+    feeds.length ? feeds.map((f) => h('div', { class: 'row between', style: 'padding:8px 0;border-bottom:1px solid var(--line)' }, h('div', { style: 'min-width:0' }, h('b', {}, f.title || f.url), h('div', { class: 'small muted', style: 'word-break:break-all' }, f.url),
+      h('div', { class: 'small', style: `color:${f.last_error ? 'var(--bad)' : 'var(--muted)'}` }, f.last_error ? `Error: ${f.last_error}` : `Checked ${f.last_checked_at ? fmtDT(f.last_checked_at) : 'never'}`)),
+      can('editor') && h('div', { class: 'row' }, h('button', { class: 'btn sm', onclick: async () => { const r = await api('POST', `/api/feeds/${f.id}/check`, {}); toast(r.ok ? `${r.created} new draft(s)` : r.error, !r.ok); render(); } }, 'Check now'),
+        h('button', { class: 'btn sm danger', onclick: async () => { await api('DELETE', `/api/feeds/${f.id}`); render(); } }, 'Remove')))) : h('div', { class: 'muted small' }, 'No feeds yet.'),
+    can('editor') && [h('label', {}, 'Feed URL'), fUrl, h('label', {}, 'Post template'), fTpl, h('div', { class: 'help' }, 'Use {title} and {link}.'),
+      h('button', { class: 'btn primary', style: 'margin-top:8px', onclick: async (e) => { e.currentTarget.disabled = true; try { const r = await api('POST', B('/feeds'), { url: fUrl.value, template: fTpl.value }); toast(`Added ${r.title || 'feed'}: ${r.created} draft(s)`); render(); } catch (x) { toast(x.message, true); e.currentTarget.disabled = false; } } }, 'Add feed')]);
+  // bio
+  const bio = bioRes.bio || { slug: S.brand.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30) || 'my-brand', title: S.brand.name, bio: '', links: [{ label: '', url: '' }], showPosts: true, theme: 'dark' };
+  const bSlug = h('input', { type: 'text', value: bio.slug }); const bTitle = h('input', { type: 'text', value: bio.title }); const bBio = h('textarea', { style: 'min-height:60px' }, bio.bio);
+  const bShow = h('input', { type: 'checkbox', checked: bio.showPosts }); const bTheme = h('select', {}, h('option', { value: 'dark', selected: bio.theme !== 'light' }, 'Dark'), h('option', { value: 'light', selected: bio.theme === 'light' }, 'Light'));
+  const links = bio.links.map((l) => ({ ...l })); const linkBox = h('div');
+  const drawLinks = () => fill(linkBox, links.map((l, i) => h('div', { class: 'row', style: 'margin:6px 0;flex-wrap:nowrap' }, h('input', { type: 'text', placeholder: 'Label', value: l.label, oninput: (e) => { l.label = e.target.value; } }),
+    h('input', { type: 'url', placeholder: 'https://…', value: l.url, oninput: (e) => { l.url = e.target.value; } }), h('button', { class: 'btn sm', title: 'Remove', onclick: () => { links.splice(i, 1); drawLinks(); } }, '×'))),
+    links.length < 20 && h('button', { class: 'btn sm', onclick: () => { links.push({ label: '', url: '' }); drawLinks(); } }, '+ Add link'));
+  drawLinks();
+  const bioCard = h('div', { class: 'card', style: 'grid-column:1/-1' }, h('div', { class: 'row between' }, h('h3', { style: 'margin:0' }, '🔗 Link in bio'), bioRes.url && h('a', { class: 'btn sm', href: bioRes.url, target: '_blank', rel: 'noopener' }, 'Open page ↗')),
+    h('p', { class: 'small muted' }, 'One public page for your Instagram, TikTok and X bios, with your links and latest posts.'),
+    h('div', { class: 'grid g2' }, h('div', {}, h('label', {}, 'Address'), h('div', { class: 'row', style: 'flex-wrap:nowrap' }, h('span', { class: 'small muted', style: 'white-space:nowrap' }, `${S.me.features.publicUrl}/bio/`), bSlug),
+      h('label', {}, 'Title'), bTitle, h('label', {}, 'Short bio'), bBio, h('label', {}, 'Theme'), bTheme, h('label', { class: 'row', style: 'font-weight:550' }, bShow, 'Show my latest published posts')),
+      h('div', {}, h('label', {}, 'Links'), linkBox)),
+    can('admin') ? h('button', { class: 'btn primary', style: 'margin-top:12px', onclick: async () => {
+      try { const r = await api('PUT', B('/bio'), { slug: bSlug.value, title: bTitle.value, bio: bBio.value, links: links.filter((l) => l.label || l.url), showPosts: bShow.checked, theme: bTheme.value }); toast(`Published at ${r.url}`); render(); }
+      catch (x) { toast(x.message, true); }
+    } }, bioRes.bio ? 'Save page' : 'Publish page') : h('p', { class: 'small muted' }, 'Admins can edit this page.'));
+  main.append(h('div', { class: 'grid g2' }, snipCard, feedCard, bioCard));
+}
+
 function countText(net, s) {
   if (net === 'bluesky') { let n = 0; for (const _ of new Intl.Segmenter().segment(s)) n++; return n; }
   if (net === 'x') return [...s.replace(/https?:\/\/\S+/g, 'x'.repeat(23))].reduce((n, ch) => n + (ch.codePointAt(0) > 0x10ff ? 2 : 1), 0);
@@ -90,7 +309,7 @@ function renderAuth(mode = 'login') {
   };
   fill($app, h('div', { class: 'auth' }, h('form', { class: 'card', onsubmit: submit },
     h('div', { class: 'logo', style: 'color:var(--ink);margin:0' }, h('img', { src: '/favicon.svg', alt: '' }), 'Metricook'),
-    S.invite && !S.invite.error && h('div', { class: 'card', style: 'background:var(--accent-2);border-color:#c7c0ff;margin:8px 0' }, `You're invited to join `, h('b', {}, S.invite.brand), ` as `, h('b', {}, S.invite.role), '. ', mode === 'login' ? 'Sign in to accept.' : 'Create your account to accept.'),
+    S.invite && !S.invite.error && h('div', { class: 'card', style: 'background:var(--accent-2);border-color:var(--accent-line);margin:8px 0' }, `You're invited to join `, h('b', {}, S.invite.brand), ` as `, h('b', {}, S.invite.role), '. ', mode === 'login' ? 'Sign in to accept.' : 'Create your account to accept.'),
     S.invite?.error && h('div', { class: 'err' }, S.invite.error),
     h('h1', {}, mode === 'login' ? 'Welcome back' : S.invite ? 'Join your team' : 'Create your workspace'),
     h('p', { class: 'muted' }, 'Plan, publish and measure every social account from one calendar.'),
@@ -106,23 +325,25 @@ function renderAuth(mode = 'login') {
 
 // ---------- shell ----------
 function render() {
-  const nav = [['home', '🏠', 'Home'], ['planner', '🗓', 'Planner'], ['posts', '📝', 'Posts'], ['growth', '🚀', 'Growth AI'], ['analytics', '📈', 'Analytics'], ['accounts', '🔗', 'Accounts'], ['team', '👥', 'Team'], ['settings', '⚙️', 'Settings']];
+  const nav = [[null, [['home', 'Home'], ['inbox', 'Inbox'], ['planner', 'Planner'], ['posts', 'Posts']]], ['Grow', [['growth', 'Growth AI'], ['analytics', 'Analytics'], ['report', 'Reports']]], ['Manage', [['accounts', 'Accounts'], ['tools', 'Tools'], ['team', 'Team'], ['settings', 'Settings']]]];
   const main = h('main', { class: 'main' });
   fill($app, h('div', { class: 'layout' },
     h('aside', { class: 'side' },
-      h('div', { class: 'logo' }, h('img', { src: '/favicon.svg', alt: '' }), 'Metricook'),
+      h('div', { class: 'logo' }, h('img', { src: '/favicon.svg', alt: '' }), 'Metricook', h('small', {}, 'PRO')),
       h('select', { class: 'brand-select', 'aria-label': 'Brand', onchange: async (e) => {
         if (e.target.value === '__new') { const n = prompt('Brand name'); if (n) { const b = await api('POST', '/api/brands', { name: n, tz: Intl.DateTimeFormat().resolvedOptions().timeZone }); S.me.brands.push(b); S.brand = b; } }
         else S.brand = S.me.brands.find((b) => b.id === e.target.value);
         localStorage.setItem('mc_brand', S.brand.id); await loadAccounts(); render();
       } }, S.me.brands.map((b) => h('option', { value: b.id, selected: b.id === S.brand.id }, `${b.name}${b.role !== 'owner' ? ` (${b.role})` : ''}`)), h('option', { value: '__new' }, '+ New brand')),
       can('contributor') ? h('button', { class: 'btn primary', style: 'margin:10px 0;justify-content:center', onclick: () => openComposer() }, '+ Create post') : h('div', { class: 'small', style: 'margin:10px 6px' }, 'View-only access'),
-      h('nav', { class: 'nav' }, nav.map(([id, ic, label]) => h('a', { href: `#/${id}`, class: S.view === id ? 'on' : '' }, ic, ' ', label))),
+      h('nav', { class: 'nav' }, nav.map(([sec, items]) => [sec && h('div', { class: 'nav-sec' }, sec), items.map(([id, label]) => h('a', { href: `#/${id}`, class: S.view === id ? 'on' : '', 'aria-current': S.view === id ? 'page' : null }, icon(id === 'report' ? 'report' : id), label, id === 'inbox' && h('span', { class: 'count', style: 'display:none' })))])),
       h('div', { class: 'grow' }),
-      h('div', { class: 'me' }, S.me.user.email, h('br'), h('a', { href: '#', style: 'color:#8e91b0', onclick: async (e) => { e.preventDefault(); await api('POST', '/api/auth/logout', {}); S.me = null; renderAuth(); } }, 'Sign out'))),
+      themeToggle(),
+      h('div', { class: 'me' }, S.me.user.email, h('br'), h('a', { href: '#', style: 'color:var(--side-muted)', onclick: async (e) => { e.preventDefault(); await api('POST', '/api/auth/logout', {}); S.me = null; renderAuth(); } }, 'Sign out'))),
     main));
-  const views = { home: viewHome, growth: viewGrowth, planner: viewPlanner, posts: viewPosts, analytics: viewAnalytics, accounts: viewAccounts, team: viewTeam, settings: viewSettings };
+  const views = { inbox: viewInbox, report: viewReport, tools: viewTools, home: viewHome, growth: viewGrowth, planner: viewPlanner, posts: viewPosts, analytics: viewAnalytics, accounts: viewAccounts, team: viewTeam, settings: viewSettings };
   (views[S.view] || viewHome)(main).catch((e) => { main.append(h('div', { class: 'card err' }, e.message)); });
+  refreshInboxBadge();
 }
 
 // ---------- home ----------
@@ -337,10 +558,15 @@ function openComposer(post = {}) {
         h('div', { class: 'tabs' }, h('button', { class: st.tab === 'all' ? 'on' : '', onclick: () => { st.tab = 'all'; draw(); } }, 'Main text'),
           sel.map((a) => h('button', { class: st.tab === a.id ? 'on' : '', onclick: () => { st.tab = a.id; draw(); } }, netBadge(a.network), ' ', a.handle, st.overrides[a.id] ? ' ✎' : ''))),
         editorFor(st.tab),
+        S.snippets?.length ? h('div', { class: 'snips' }, h('span', { class: 'small muted' }, 'Insert:'), S.snippets.map((sn) => h('button', { type: 'button', title: sn.body, onclick: (e) => {
+          const ta = e.currentTarget.closest('.modal').querySelector('textarea'); if (!ta) return;
+          const a0 = ta.selectionStart ?? ta.value.length; const sep = a0 && !/\s$/.test(ta.value.slice(0, a0)) ? ' ' : '';
+          ta.value = ta.value.slice(0, a0) + sep + sn.body + ta.value.slice(ta.selectionEnd ?? a0); ta.dispatchEvent(new Event('input', { bubbles: true })); ta.focus();
+        } }, sn.name))) : null,
         h('label', {}, 'Media'),
         h('div', { class: 'row' }, h('label', { class: 'btn sm', style: 'margin:0;font-weight:600' }, '📎 Add images or video', h('input', { type: 'file', accept: 'image/jpeg,image/png,image/gif,image/webp,video/mp4', multiple: true, style: 'display:none', onchange: upload })), h('span', { class: 'small muted' }, 'The first file is the cover. Add alt text for accessibility.')),
         h('div', { class: 'thumbs' }, st.media.map((m, i) => h('div', { class: 'thumb' },
-          m.mime.startsWith('video') ? h('div', { style: 'width:84px;height:84px;border-radius:8px;background:#222;color:#fff;display:grid;place-items:center' }, '▶') : h('img', { src: `/m/${m.id}`, alt: m.alt || '' }),
+          m.mime.startsWith('video') ? h('video', { src: `/m/${m.id}`, muted: true, preload: 'metadata' }) : h('img', { src: `/m/${m.id}`, alt: m.alt || '' }),
           h('button', { title: 'Remove', onclick: () => { st.media.splice(i, 1); draw(); validate(); } }, '×'),
           h('input', { placeholder: 'Alt text', value: m.alt || '', onchange: async (e) => { m.alt = e.target.value; await api('PATCH', `/api/media/${m.id}`, { alt: m.alt }); } })))),
         aiBox());
@@ -420,6 +646,7 @@ function openComposer(post = {}) {
     h('div', { class: 'modal-b' }, left, right), footer));
   document.body.append(bg);
   draw(); if (st.selected.size || st.body) validate();
+    api('GET', B('/snippets')).then((x) => { const had = S.snippets?.length; S.snippets = x; if ((x.length || had) && document.body.contains(bg)) draw(); }).catch(() => {});
 }
 function toLocalInput(iso) { const d = new Date(iso); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); }
 async function pollPost(id, n = 0) {
@@ -438,8 +665,10 @@ async function viewAnalytics(main) {
   main.append(h('div', { class: 'top' }, h('h1', {}, 'Analytics'),
     h('div', { class: 'row' }, h('div', { class: 'seg' }, [7, 30, 90].map((d) => h('button', { class: d === days ? 'on' : '', onclick: () => { location.hash = `#/analytics?d=${d}`; } }, `${d} days`))),
       h('button', { class: 'btn', onclick: async (e) => { e.target.disabled = true; try { const r = await api('POST', B('/metrics/refresh'), {}); const bad = r.results.filter((x) => !x.ok); toast(bad.length ? `Refreshed with ${bad.length} error(s): ${bad[0].error}` : 'Metrics refreshed', !!bad.length); render(); } catch (x) { toast(x.message, true); e.target.disabled = false; } } }, '↻ Refresh'),
-      h('a', { class: 'btn', href: B('/export.csv') }, '⬇ CSV'))));
-  main.append(h('div', { class: 'grid g4' }, [['Posts published', a.totals.posts], ['Engagements', a.totals.engagement], ['Likes', a.totals.likes], ['Audience (all accounts)', a.totals.followers]].map(([l, v]) => h('div', { class: 'card kpi' }, h('div', { class: 'l' }, l), h('div', { class: 'v' }, fmtN(v))))));
+      h('a', { class: 'btn', href: B('/export.csv') }, '⬇ CSV'),
+      h('a', { class: 'btn primary', href: `#/report?d=${days}` }, icon('report', 16), 'Client report'))));
+  main.append(h('div', { class: 'grid g4' }, [['Posts published', a.totals.posts, a.previous?.posts], ['Engagements', a.totals.engagement, a.previous?.engagement], ['Views', a.totals.views, a.previous?.views], ['Audience (all accounts)', a.totals.followers]].map(([l, v, prev]) => h('div', { class: 'card kpi' }, h('div', { class: 'l' }, l), h('div', { class: 'v' }, fmtN(v), prev != null && pct(v, prev))))));
+  main.append(h('p', { class: 'small muted', style: 'margin:8px 2px 0' }, `▲▼ compare with the previous ${days} days.`));
   const row = h('div', { class: 'grid g2', style: 'margin-top:16px' });
   // followers
   row.append(h('div', { class: 'card' }, h('h3', { style: 'margin-top:0' }, 'Audience by account'),
@@ -454,7 +683,7 @@ async function viewAnalytics(main) {
   // best time heatmap
   const vals = a.heatmap.flat().filter((v) => v != null); const max = Math.max(1, ...vals);
   const heat = h('div', { class: 'heat' }, h('div', { class: 'lbl' }), Array.from({ length: 24 }, (_, i) => h('div', { class: 'lbl' }, i % 3 === 0 ? i : '')));
-  [1, 2, 3, 4, 5, 6, 0].forEach((wd) => { heat.append(h('div', { class: 'lbl' }, WD[wd])); a.heatmap[wd].forEach((v, hr) => heat.append(h('div', { title: v == null ? 'No posts' : `${WD[wd]} ${hr}:00 · avg ${v} engagements`, style: v == null ? '' : `background:rgba(109,94,252,${0.15 + 0.85 * (v / max)})` }))); });
+  [1, 2, 3, 4, 5, 6, 0].forEach((wd) => { heat.append(h('div', { class: 'lbl' }, WD[wd])); a.heatmap[wd].forEach((v, hr) => heat.append(h('div', { title: v == null ? 'No posts' : `${WD[wd]} ${hr}:00 · avg ${v} engagements`, style: v == null ? '' : `background:color-mix(in srgb,var(--accent) ${Math.round(15 + 85 * (v / max))}%,transparent)` }))); });
   main.append(h('div', { class: 'card', style: 'margin-top:16px' }, h('div', { class: 'row between' }, h('h3', { style: 'margin:0' }, 'Best time to post'), h('span', { class: 'small muted' }, `Average engagement per post, ${a.tz} time. Built from your own results.`)),
     a.bestTimes.length ? h('p', {}, 'Top slots: ', a.bestTimes.slice(0, 3).map((b, i) => h('b', {}, `${i ? ', ' : ''}${WD[b.weekday]} ${String(b.hour).padStart(2, '0')}:00 (${b.avg})`))) : h('p', { class: 'muted' }, 'Publish a few posts and refresh metrics to learn your best times.'), heat));
   // top posts
@@ -468,7 +697,7 @@ function sparkline(vals) {
   if (vals.length < 2) { svg.setAttribute('height', '0'); return svg; }
   const mn = Math.min(...vals); const mx = Math.max(...vals); const span = mx - mn || 1;
   const pts = vals.map((v, i) => `${(i / (vals.length - 1)) * 118 + 1},${27 - ((v - mn) / span) * 25}`).join(' ');
-  const pl = document.createElementNS('http://www.w3.org/2000/svg', 'polyline'); pl.setAttribute('points', pts); pl.setAttribute('fill', 'none'); pl.setAttribute('stroke', '#6d5efc'); pl.setAttribute('stroke-width', '2');
+  const pl = document.createElementNS('http://www.w3.org/2000/svg', 'polyline'); pl.setAttribute('points', pts); pl.setAttribute('fill', 'none'); pl.setAttribute('stroke', 'var(--accent)'); pl.setAttribute('stroke-width', '2');
   svg.append(pl); return svg;
 }
 
@@ -482,7 +711,7 @@ async function viewAccounts(main) {
   const list = h('div', { class: 'card' });
   if (!S.accounts.length) list.append(h('div', { class: 'empty' }, can('admin') ? 'No accounts connected yet. Pick a network below.' : 'No accounts connected yet. Ask an admin to connect one.'));
   for (const a of S.accounts) {
-    const days = a.token_expires_at && a.network !== 'x' ? Math.floor((Date.parse(a.token_expires_at) - Date.now()) / 864e5) : null;
+    const days = a.token_expires_at && !['x', 'youtube', 'tiktok'].includes(a.network) ? Math.floor((Date.parse(a.token_expires_at) - Date.now()) / 864e5) : null;
     list.append(h('div', { class: 'row between', style: 'padding:10px 0;border-bottom:1px solid var(--line)' },
       h('div', { class: 'row' }, avatar(a), h('div', {}, h('b', {}, a.display_name || a.handle), ' ', a.sandbox && h('span', { class: 'badge-sandbox' }, 'sandbox'), h('div', { class: 'small muted' }, `${netInfo(a.network).name} · ${a.handle} · ${fmtN(a.followers)} followers · ${a.auth_type === 'oauth' ? 'logged in' : 'API keys'}`),
         days != null && h('div', { class: 'small', style: `color:${days < 7 ? 'var(--bad)' : 'var(--muted)'}` }, days < 0 ? 'Login expired: log in again' : `Login valid for ${days} more days`),
@@ -494,10 +723,10 @@ async function viewAccounts(main) {
   main.append(list);
   if (!can('admin')) return;
   const form = h('div');
-  const focus = ['x', 'linkedin'];
+  const focus = ['x', 'linkedin', 'youtube', 'tiktok'];
   const ordered = [...S.networks].sort((a, b) => (focus.includes(b.id) ? 1 : 0) - (focus.includes(a.id) ? 1 : 0));
   main.append(h('div', { class: 'card', style: 'margin-top:16px' }, h('h3', { style: 'margin-top:0' }, 'Connect a network'),
-    h('div', { class: 'net-grid' }, ordered.map((n) => h('button', { onclick: (e) => { main.querySelectorAll('.net-grid button').forEach((b) => b.classList.remove('on')); e.currentTarget.classList.add('on'); connectForm(form, n); } }, netBadge(n.id), h('span', {}, n.name, n.oauth && h('div', { class: 'small muted' }, 'Log in or API keys')))),
+    h('div', { class: 'net-grid' }, ordered.map((n) => h('button', { onclick: (e) => { main.querySelectorAll('.net-grid button').forEach((b) => b.classList.remove('on')); e.currentTarget.classList.add('on'); connectForm(form, n); } }, netBadge(n.id), h('span', {}, n.name, h('div', { class: 'small muted' }, n.oauth ? (n.fields.length ? 'Log in or API keys' : 'Log in') : 'API keys')))),
       S.planned.map((n) => h('button', { class: 'soon', title: n.reason, disabled: true }, netBadge(n.id), h('span', {}, n.name, h('div', { class: 'small muted' }, 'needs platform review'))))),
     form));
 }
@@ -510,7 +739,7 @@ async function connectForm(box, n) {
   const inputs = Object.fromEntries(n.fields.map((f) => [f.key, h('input', { type: f.secret ? 'password' : 'text', placeholder: f.placeholder || '', autocomplete: 'off' })]));
   const err = h('div', { class: 'err' });
   let demo = null;
-  const oauthBlock = n.oauth && h('div', { class: 'card', style: 'background:#fafbfe;margin:10px 0' },
+  const oauthBlock = n.oauth && h('div', { class: 'card', style: 'background:var(--panel-2);margin:10px 0' },
     h('b', {}, `Recommended: log in with ${n.name}`),
     n.oauth.live
       ? h('div', { class: 'row', style: 'margin-top:8px' }, h('button', { class: 'btn primary', onclick: () => startOAuth(n.id) }, `Log in with ${n.name}`), h('span', { class: 'small muted' }, `Asks for: ${n.oauth.scopes.join(', ')}`))
@@ -520,7 +749,8 @@ async function connectForm(box, n) {
     h('h3', {}, `Connect ${n.name}`),
     oauthBlock,
     n.needsPublicUrl && h('p', { class: 'small', style: 'color:var(--warn)' }, `Instagram downloads your images from ${S.me.features.publicUrl}. That address must be public HTTPS on a real deployment.`),
-    n.oauth && h('b', {}, 'Or paste keys from your developer portal'),
+    n.costNote && h('p', { class: 'small', style: 'color:var(--warn)' }, n.costNote),
+    n.fields.length ? [n.oauth && h('b', {}, 'Or paste keys from your developer portal'),
     n.fields.map((f) => [h('label', {}, f.label), inputs[f.key], f.help && h('div', { class: 'help' }, f.help)]),
     S.me.features.sandbox && h('label', { class: 'row', style: 'font-weight:500' }, sandbox, 'Use the sandbox (mock server) instead of the real network', h('button', { class: 'btn sm', type: 'button', onclick: async () => {
       demo = demo || await api('GET', '/api/sandbox-demo').catch(() => null);
@@ -534,7 +764,7 @@ async function connectForm(box, n) {
         const a = await api('POST', B('/accounts'), { network: n.id, credentials, sandbox: sandbox.checked });
         toast(`Connected ${a.handle}`); render();
       } catch (x) { err.textContent = x.message; e.target.disabled = false; }
-    } }, 'Connect with keys')));
+    } }, 'Connect with keys')] : null));
 }
 
 // ---------- team ----------
