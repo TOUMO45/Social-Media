@@ -36,6 +36,22 @@ export const facebook = {
     }
     return { remote_id: id, remote_url: `https://www.facebook.com/${id}` };
   },
+  inboxSupported: true,
+  /** Comments on the Page's recent posts (needs pages_read_user_content + pages_manage_engagement). */
+  async inbox({ creds }) {
+    const r = await request(`${graph(creds)}/${encodeURIComponent(creds.pageId)}/feed?${q({ fields: 'id,permalink_url,comments.limit(25){id,from{id,name},message,created_time,permalink_url}', limit: '10', access_token: creds.accessToken })}`);
+    const out = [];
+    for (const p of r.data || []) for (const c of p.comments?.data || []) {
+      if (c.from?.id === creds.pageId) continue;
+      out.push({ remote_id: c.id, kind: 'comment', author_handle: null, author_name: c.from?.name || 'Facebook user', author_avatar: null, text: c.message || '',
+        url: c.permalink_url || p.permalink_url || null, created_at: c.created_time ? new Date(c.created_time).toISOString() : new Date().toISOString(), meta: { post: p.id } });
+    }
+    return out;
+  },
+  async reply({ creds, item, text }) {
+    const r = await request(`${graph(creds)}/${encodeURIComponent(item.remote_id)}/comments`, { method: 'POST', body: new URLSearchParams({ message: text, access_token: creds.accessToken }) });
+    return { remote_id: r.id, remote_url: null };
+  },
   async metrics({ creds, remoteIds }) {
     const posts = {};
     for (const id of remoteIds) {
@@ -62,7 +78,7 @@ export const instagram = {
   async connect(creds) {
     if (!creds.igUserId || !creds.accessToken) throw new ProviderError('Instagram account ID and token are required');
     const p = await request(`${graph(creds)}/${encodeURIComponent(creds.igUserId)}?${q({ fields: 'username,name,profile_picture_url,followers_count', access_token: creds.accessToken })}`);
-    return { handle: `@${p.username}`, display_name: p.name || p.username, avatar: p.profile_picture_url || null, external_id: p.id || creds.igUserId, followers: p.followers_count ?? null, credentials: creds };
+    return { handle: `@${p.username}`, display_name: p.name || p.username, avatar: p.profile_picture_url || null, external_id: p.id || creds.igUserId, followers: p.followers_count ?? null, credentials: { ...creds, username: p.username } };
   },
   async publish({ creds, text, media }) {
     if (!media.length) throw new ProviderError('Instagram posts need at least one image');
@@ -91,6 +107,22 @@ export const instagram = {
     let url = null;
     try { url = (await request(`${graph(creds)}/${pub.id}?${q({ fields: 'permalink', access_token: tok })}`)).permalink; } catch { /* optional */ }
     return { remote_id: pub.id, remote_url: url };
+  },
+  inboxSupported: true,
+  /** Comments on recent media (needs instagram_manage_comments). */
+  async inbox({ creds }) {
+    const r = await request(`${graph(creds)}/${encodeURIComponent(creds.igUserId)}/media?${q({ fields: 'id,permalink,comments.limit(25){id,username,text,timestamp}', limit: '10', access_token: creds.accessToken })}`);
+    const out = [];
+    for (const m of r.data || []) for (const c of m.comments?.data || []) {
+      if (creds.username && c.username === creds.username) continue;
+      out.push({ remote_id: c.id, kind: 'comment', author_handle: c.username ? `@${c.username}` : null, author_name: c.username || 'Instagram user', author_avatar: null,
+        text: c.text || '', url: m.permalink || null, created_at: c.timestamp ? new Date(c.timestamp).toISOString() : new Date().toISOString(), meta: { media: m.id } });
+    }
+    return out;
+  },
+  async reply({ creds, item, text }) {
+    const r = await request(`${graph(creds)}/${encodeURIComponent(item.remote_id)}/replies`, { method: 'POST', body: new URLSearchParams({ message: text, access_token: creds.accessToken }) });
+    return { remote_id: r.id, remote_url: null };
   },
   async metrics({ creds, remoteIds }) {
     const posts = {};

@@ -74,6 +74,26 @@ export function openDb(file = config.dbFile) {
   addCol('activity', 'user_name TEXT');
   addCol('brands', 'profile_json TEXT');
   db.exec(`CREATE TABLE IF NOT EXISTS strategy_runs (id TEXT PRIMARY KEY, brand_id TEXT NOT NULL REFERENCES brands(id) ON DELETE CASCADE, created_by TEXT, source TEXT NOT NULL, output_json TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')))`);
+  addCol('accounts', 'inbox_synced_at TEXT');
+  addCol('brands', 'bio_json TEXT');
+  db.exec(`CREATE TABLE IF NOT EXISTS inbox_items (
+    id TEXT PRIMARY KEY, brand_id TEXT NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
+    account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, network TEXT NOT NULL,
+    remote_id TEXT NOT NULL, kind TEXT NOT NULL, author_handle TEXT, author_name TEXT, author_avatar TEXT,
+    text TEXT NOT NULL DEFAULT '', url TEXT, meta_json TEXT, created_at TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'open', is_read INTEGER NOT NULL DEFAULT 0, assigned_to TEXT,
+    replied_at TEXT, reply_url TEXT, fetched_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    UNIQUE(account_id, remote_id));
+  CREATE INDEX IF NOT EXISTS inbox_brand ON inbox_items(brand_id, status, created_at);
+  CREATE TABLE IF NOT EXISTS snippets (
+    id TEXT PRIMARY KEY, brand_id TEXT NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
+    name TEXT NOT NULL, body TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')));
+  CREATE TABLE IF NOT EXISTS feeds (
+    id TEXT PRIMARY KEY, brand_id TEXT NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
+    url TEXT NOT NULL, title TEXT, seen_json TEXT NOT NULL DEFAULT '[]', template TEXT NOT NULL DEFAULT '{title}\n\n{link}',
+    last_checked_at TEXT, last_error TEXT, created_by TEXT,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')), UNIQUE(brand_id, url));`);
+  db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS brands_bio_slug ON brands(json_extract(bio_json, '$.slug')) WHERE bio_json IS NOT NULL`);
   // Every brand owner becomes an 'owner' member.
   db.exec(`INSERT OR IGNORE INTO brand_members(brand_id, user_id, role) SELECT id, user_id, 'owner' FROM brands`);
   return db;

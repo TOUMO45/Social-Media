@@ -45,5 +45,5 @@ export const config = {
   trustProxy: process.env.TRUST_PROXY === '1',
   schedulerIntervalMs: Number(process.env.SCHEDULER_INTERVAL_MS || 15000),
   metricsIntervalMs: Number(process.env.METRICS_INTERVAL_MS || 30 * 60 * 1000),
-  maxUploadBytes: Number(process.env.MAX_UPLOAD_BYTES || 15 * 1024 * 1024),
+  maxUploadBytes: Number(process.env.MAX_UPLOAD_BYTES || 256 * 1024 * 1024),
 };

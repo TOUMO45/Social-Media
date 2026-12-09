@@ -88,6 +88,24 @@ export default {
     const r = await call(creds, 'POST', '/2/tweets', { json: body });
     return { remote_id: r.data.id, remote_url: `https://x.com/${creds.username}/status/${r.data.id}` };
   },
+  inboxSupported: true,
+  /** Mentions of the account (X bills reads: callers pass sinceId to fetch only new ones). */
+  async inbox({ creds, account, sinceId }) {
+    const qs = new URLSearchParams({ max_results: '50', expansions: 'author_id', 'user.fields': 'username,name,profile_image_url', 'tweet.fields': 'created_at,conversation_id,in_reply_to_user_id' });
+    if (sinceId) qs.set('since_id', sinceId);
+    const r = await call(creds, 'GET', `/2/users/${encodeURIComponent(account.external_id)}/mentions?${qs}`);
+    const users = new Map((r.includes?.users || []).map((u) => [u.id, u]));
+    return (r.data || []).filter((t) => t.author_id !== account.external_id).map((t) => {
+      const u = users.get(t.author_id) || {};
+      return { remote_id: t.id, kind: t.in_reply_to_user_id === account.external_id ? 'reply' : 'mention', author_handle: u.username ? `@${u.username}` : null,
+        author_name: u.name || u.username || null, author_avatar: u.profile_image_url || null, text: t.text || '',
+        url: u.username ? `https://x.com/${u.username}/status/${t.id}` : null, created_at: t.created_at || new Date().toISOString(), meta: {} };
+    });
+  },
+  async reply({ creds, item, text }) {
+    const r = await call(creds, 'POST', '/2/tweets', { json: { text, reply: { in_reply_to_tweet_id: item.remote_id } } });
+    return { remote_id: r.data.id, remote_url: `https://x.com/${creds.username}/status/${r.data.id}` };
+  },
   async metrics({ creds, remoteIds }) {
     const posts = {};
     for (let i = 0; i < remoteIds.length; i += 100) {

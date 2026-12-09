@@ -5,13 +5,15 @@ import { publicMediaUrl } from './providers/meta.js';
 import { freshCreds } from './creds.js';
 import { config } from './config.js';
 import { nowIso } from './db.js';
+import { syncInbox } from './inbox.js';
+import { pollFeeds } from './feeds.js';
 
 const BACKOFF_MIN = [1, 5, 15, 60];
 const MAX_ATTEMPTS = 5;
 const STUCK_MS = 10 * 60 * 1000;
 
 export function createScheduler(db, log = console) {
-  let busy = false; let again = false; let timer; let mtimer;
+  let busy = false; let again = false; let timer; let mtimer; let itimer; let ftimer;
   const q = (sql) => db.prepare(sql);
 
   function loadMedia(ids) {
@@ -122,11 +124,14 @@ export function createScheduler(db, log = console) {
 
   return {
     tick, refreshMetrics,
+    syncInbox: (o) => syncInbox(db, o), pollFeeds: (o) => pollFeeds(db, o),
     start() {
+      itimer = setInterval(() => syncInbox(db).catch(() => {}), Number(process.env.INBOX_INTERVAL_MS || 10 * 60e3)); itimer.unref?.();
+      ftimer = setInterval(() => pollFeeds(db).catch(() => {}), Number(process.env.FEEDS_INTERVAL_MS || 30 * 60e3)); ftimer.unref?.();
       timer = setInterval(tick, config.schedulerIntervalMs); timer.unref?.();
       mtimer = setInterval(() => refreshMetrics().catch(() => {}), config.metricsIntervalMs); mtimer.unref?.();
       tick();
     },
-    stop() { clearInterval(timer); clearInterval(mtimer); },
+    stop() { clearInterval(timer); clearInterval(mtimer); clearInterval(itimer); clearInterval(ftimer); },
   };
 }

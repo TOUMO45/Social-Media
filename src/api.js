@@ -10,6 +10,7 @@ import { nextQueueSlot, isValidTz, localParts } from './time.js';
 import { rewrite } from './ai.js';
 import { createHash } from 'node:crypto';
 import { readProfile, cleanProfile, analyze, trends, strategy } from './growth.js';
+import { registerPro } from './pro-api.js';
 
 export const ROLES = ['viewer', 'contributor', 'editor', 'admin', 'owner'];
 const rank = (r) => ROLES.indexOf(r);
@@ -448,7 +449,10 @@ export function createApi(db, scheduler) {
     for (const t of rows) { const d = t.published_at.slice(0, 10); (daily[d] ||= { day: d, posts: 0, engagement: 0 }); daily[d].posts++; daily[d].engagement += eng(t); }
     return {
       days, tz: b.tz,
-      totals: { posts: rows.length, engagement: rows.reduce((s, t) => s + eng(t), 0), likes: rows.reduce((s, t) => s + (t.likes || 0), 0), followers: accounts.reduce((s, a) => s + (a.followers || 0), 0) },
+      totals: { posts: rows.length, engagement: rows.reduce((s, t) => s + eng(t), 0), likes: rows.reduce((s, t) => s + (t.likes || 0), 0), views: rows.reduce((s, t) => s + (t.views || 0), 0), followers: accounts.reduce((s, a) => s + (a.followers || 0), 0) },
+      previous: (() => { const prev = q(`SELECT t.likes, t.reposts, t.replies, t.views FROM post_targets t JOIN accounts a ON a.id=t.account_id WHERE a.brand_id=? AND t.status='published' AND t.published_at>=? AND t.published_at<?`).all(b.id, new Date(Date.now() - 2 * days * 864e5).toISOString(), since);
+        return { posts: prev.length, engagement: prev.reduce((s, t) => s + eng(t), 0), likes: prev.reduce((s, t) => s + (t.likes || 0), 0), views: prev.reduce((s, t) => s + (t.views || 0), 0) }; })(),
+      brand: { name: b.name, color: b.color },
       byNetwork: Object.values(byNetwork), accounts, daily: Object.values(daily).sort((a, b2) => a.day.localeCompare(b2.day)),
       top: rows.sort((a, b2) => eng(b2) - eng(a)).slice(0, 10).map((t) => ({ post_id: t.post_id, network: t.network, handle: t.handle, body: t.body_override || t.body, likes: t.likes, reposts: t.reposts, replies: t.replies, views: t.views, url: t.remote_url, published_at: t.published_at })),
       heatmap, bestTimes: best.slice(0, 5),
@@ -632,8 +636,9 @@ export function createApi(db, scheduler) {
     q('DELETE FROM oauth_states WHERE expires_at<?').run(nowIso());
     q('INSERT INTO oauth_states(state_hash,user_id,brand_id,network,verifier,sandbox,expires_at) VALUES(?,?,?,?,?,?,?)').run(sha256(state), ctx.user.id, b.id, p.id, verifier, sandbox ? 1 : 0, new Date(Date.now() + 10 * 60e3).toISOString());
     const params = { response_type: 'code', client_id: client.clientId, redirect_uri: redirectUri(p.id), scope: p.oauth.scopes.join(' '), state };
+    if (p.oauth.extraParams) Object.assign(params, p.oauth.extraParams);
     if (p.oauth.pkce) Object.assign(params, { code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256' });
-    return { url: `${p.oauth.authorizeUrl(sandbox ? sandboxBase(p.id) : null)}?${new URLSearchParams(params)}` };
+    return { url: `${p.oauth.authorizeUrl(sandbox ? sandboxBase(p.id) : null)}?${new URLSearchParams(p.oauth.mapParams ? p.oauth.mapParams(params) : params)}` };
   });
   r.get('/api/oauth/:network/callback', async (ctx) => {
     const back = (msg, ok) => { ctx.res.writeHead(302, { location: `/#/accounts?${ok ? 'connected' : 'error'}=${encodeURIComponent(msg)}` }); ctx.res.end(); };
@@ -661,5 +666,6 @@ export function createApi(db, scheduler) {
 
   r.get('/api/health', async () => ({ ok: true, time: nowIso() }));
 
+  registerPro({ r, q, db, auth, brand, log, aiBudget });
   return { router: r, userFrom };
 }
