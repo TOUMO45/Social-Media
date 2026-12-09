@@ -36,6 +36,7 @@ export const config = {
   mediaDir: join(DATA_DIR, 'media'),
   secret: appSecret(),
   anthropicKey: process.env.ANTHROPIC_API_KEY || '',
+  anthropicBaseUrl: (process.env.ANTHROPIC_BASE_URL || 'https://api.anthropic.com').replace(/\/$/, ''),
   anthropicModel: process.env.ANTHROPIC_MODEL || 'claude-sonnet-5-5',
   // MOCK_URL: when set, accounts can be created against the bundled mock platform server.
   mockUrl: process.env.MOCK_URL || '',
@@ -44,5 +45,5 @@ export const config = {
   trustProxy: process.env.TRUST_PROXY === '1',
   schedulerIntervalMs: Number(process.env.SCHEDULER_INTERVAL_MS || 15000),
   metricsIntervalMs: Number(process.env.METRICS_INTERVAL_MS || 30 * 60 * 1000),
-  maxUploadBytes: Number(process.env.MAX_UPLOAD_BYTES || 15 * 1024 * 1024),
+  maxUploadBytes: Number(process.env.MAX_UPLOAD_BYTES || 256 * 1024 * 1024),
 };

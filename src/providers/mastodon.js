@@ -1,5 +1,10 @@
 import { request, ProviderError, sleep, assertSafeBaseUrl } from './http.js';
 
+export function htmlToText(html = '') {
+  return String(html).replace(/<br\s*\/?>/gi, '\n').replace(/<\/p>\s*<p>/gi, '\n\n').replace(/<[^>]+>/g, '')
+    .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').trim();
+}
+
 const auth = (c) => ({ authorization: `Bearer ${c.accessToken}` });
 
 export default {
@@ -37,6 +42,21 @@ export default {
       method: 'POST', headers: { ...auth(creds), 'idempotency-key': idempotencyKey },
       json: { status: text, media_ids, visibility: 'public' },
     });
+    return { remote_id: st.id, remote_url: st.url };
+  },
+  inboxSupported: true,
+  async inbox({ creds }) {
+    const r = await request(`${creds.instance}/api/v1/notifications?types[]=mention&limit=40`, { headers: auth(creds) });
+    return (Array.isArray(r) ? r : []).filter((n) => n.type === 'mention' && n.status).map((n) => ({
+      remote_id: n.status.id, kind: n.status.in_reply_to_id ? 'reply' : 'mention', author_handle: `@${n.account.acct}`,
+      author_name: n.account.display_name || n.account.username, author_avatar: n.account.avatar || null, text: htmlToText(n.status.content),
+      url: n.status.url || null, created_at: n.status.created_at, meta: { visibility: n.status.visibility } }));
+  },
+  async reply({ creds, item, text, idempotencyKey }) {
+    const meta = JSON.parse(item.meta_json || '{}');
+    const status = item.author_handle && !text.includes(item.author_handle) ? `${item.author_handle} ${text}` : text;
+    const st = await request(`${creds.instance}/api/v1/statuses`, { method: 'POST', headers: { ...auth(creds), ...(idempotencyKey ? { 'idempotency-key': idempotencyKey } : {}) },
+      json: { status, in_reply_to_id: item.remote_id, visibility: ['public', 'unlisted', 'private', 'direct'].includes(meta.visibility) ? meta.visibility : 'public' } });
     return { remote_id: st.id, remote_url: st.url };
   },
   async metrics({ creds, remoteIds }) {

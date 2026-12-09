@@ -2,12 +2,19 @@ import { request, ProviderError, graphemeLength } from './http.js';
 
 const DEFAULT = 'https://bsky.social';
 
+// createSession is rate limited (about 30 per 5 min, 300 per day per account): reuse the access token.
+const sessions = new Map();
 async function session(creds) {
   const base = creds.baseUrl || DEFAULT;
+  const key = `${base}|${creds.identifier}|${creds.appPassword}`;
+  const hit = sessions.get(key);
+  if (hit && Date.now() - hit.at < 60 * 60e3) return hit.s;
   const s = await request(`${base}/xrpc/com.atproto.server.createSession`, {
     method: 'POST', json: { identifier: creds.identifier, password: creds.appPassword },
   });
-  return { base, jwt: s.accessJwt, did: s.did, handle: s.handle };
+  const out = { base, jwt: s.accessJwt, did: s.did, handle: s.handle };
+  sessions.set(key, { s: out, at: Date.now() });
+  return out;
 }
 
 // Rich-text facets: links and hashtags need UTF-8 byte offsets.
@@ -60,6 +67,25 @@ export default {
     const r = await request(`${s.base}/xrpc/com.atproto.repo.createRecord`, { method: 'POST', headers: auth, json: { repo: s.did, collection: 'app.bsky.feed.post', record } });
     const rkey = r.uri.split('/').pop();
     return { remote_id: r.uri, remote_url: `https://bsky.app/profile/${s.handle}/post/${rkey}` };
+  },
+  inboxSupported: true,
+  async inbox({ creds }) {
+    const s = await session(creds);
+    const r = await request(`${s.base}/xrpc/app.bsky.notification.listNotifications?limit=50`, { headers: { authorization: `Bearer ${s.jwt}` } });
+    return (r.notifications || []).filter((n) => ['mention', 'reply', 'quote'].includes(n.reason) && n.author?.did !== s.did).map((n) => ({
+      remote_id: n.uri, kind: n.reason, author_handle: `@${n.author.handle}`, author_name: n.author.displayName || n.author.handle,
+      author_avatar: n.author.avatar || null, text: n.record?.text || '', url: `https://bsky.app/profile/${n.author.handle}/post/${n.uri.split('/').pop()}`,
+      created_at: n.record?.createdAt || n.indexedAt, meta: { cid: n.cid, root: n.record?.reply?.root || null } }));
+  },
+  async reply({ creds, item, text }) {
+    const s = await session(creds);
+    const meta = JSON.parse(item.meta_json || '{}');
+    if (!meta.cid) throw new ProviderError('This Bluesky item cannot be replied to (missing cid)');
+    const parent = { uri: item.remote_id, cid: meta.cid };
+    const record = { $type: 'app.bsky.feed.post', text, createdAt: new Date().toISOString(), langs: ['en'], reply: { root: meta.root || parent, parent } };
+    const facets = buildFacets(text); if (facets.length) record.facets = facets;
+    const r = await request(`${s.base}/xrpc/com.atproto.repo.createRecord`, { method: 'POST', headers: { authorization: `Bearer ${s.jwt}` }, json: { repo: s.did, collection: 'app.bsky.feed.post', record } });
+    return { remote_id: r.uri, remote_url: `https://bsky.app/profile/${s.handle}/post/${r.uri.split('/').pop()}` };
   },
   async metrics({ creds, remoteIds }) {
     const s = await session(creds);
