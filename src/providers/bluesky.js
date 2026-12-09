@@ -2,12 +2,19 @@ import { request, ProviderError, graphemeLength } from './http.js';
 
 const DEFAULT = 'https://bsky.social';
 
+// createSession is rate limited (about 30 per 5 min, 300 per day per account): reuse the access token.
+const sessions = new Map();
 async function session(creds) {
   const base = creds.baseUrl || DEFAULT;
+  const key = `${base}|${creds.identifier}|${creds.appPassword}`;
+  const hit = sessions.get(key);
+  if (hit && Date.now() - hit.at < 60 * 60e3) return hit.s;
   const s = await request(`${base}/xrpc/com.atproto.server.createSession`, {
     method: 'POST', json: { identifier: creds.identifier, password: creds.appPassword },
   });
-  return { base, jwt: s.accessJwt, did: s.did, handle: s.handle };
+  const out = { base, jwt: s.accessJwt, did: s.did, handle: s.handle };
+  sessions.set(key, { s: out, at: Date.now() });
+  return out;
 }
 
 // Rich-text facets: links and hashtags need UTF-8 byte offsets.

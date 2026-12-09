@@ -1,5 +1,5 @@
 import { createHmac, randomBytes } from 'node:crypto';
-import { request, ProviderError } from './http.js';
+import { request, refreshError, ProviderError } from './http.js';
 
 const DEFAULT = 'https://api.x.com';
 const enc = (s) => encodeURIComponent(s).replace(/[!'()*]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase());
@@ -61,7 +61,7 @@ export default {
     const t = await request(this.oauth.tokenUrl(creds.baseUrl), {
       method: 'POST', headers: { authorization: clientAuth(client), 'content-type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: creds.refreshToken, client_id: client.clientId }).toString(),
-    }).catch((e) => { throw new ProviderError(`X session expired, log in again (${e.message})`, { status: 401 }); });
+    }).catch((e) => { throw refreshError('X', e); });
     return { ...creds, ...tokenCreds(t, client, creds.baseUrl) };
   },
   async connect(creds) {
@@ -93,7 +93,13 @@ export default {
   async inbox({ creds, account, sinceId }) {
     const qs = new URLSearchParams({ max_results: '50', expansions: 'author_id', 'user.fields': 'username,name,profile_image_url', 'tweet.fields': 'created_at,conversation_id,in_reply_to_user_id' });
     if (sinceId) qs.set('since_id', sinceId);
-    const r = await call(creds, 'GET', `/2/users/${encodeURIComponent(account.external_id)}/mentions?${qs}`);
+    const r = { data: [], includes: { users: [] } };
+    for (let page = 0; page < 5; page++) { // follow next_token so nothing between syncs is skipped
+      const pg = await call(creds, 'GET', `/2/users/${encodeURIComponent(account.external_id)}/mentions?${qs}`);
+      r.data.push(...(pg.data || [])); r.includes.users.push(...(pg.includes?.users || []));
+      if (!pg.meta?.next_token || !sinceId) break;
+      qs.set('pagination_token', pg.meta.next_token);
+    }
     const users = new Map((r.includes?.users || []).map((u) => [u.id, u]));
     return (r.data || []).filter((t) => t.author_id !== account.external_id).map((t) => {
       const u = users.get(t.author_id) || {};

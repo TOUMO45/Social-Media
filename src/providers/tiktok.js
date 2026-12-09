@@ -1,4 +1,4 @@
-import { request, ProviderError, sleep } from './http.js';
+import { request, refreshError, ProviderError, sleep } from './http.js';
 
 const API = (c) => c.baseUrl || 'https://open.tiktokapis.com';
 const bearer = (c) => ({ authorization: `Bearer ${c.accessToken}` });
@@ -33,7 +33,7 @@ export default {
   async refresh(creds) {
     if (!creds.refreshToken || (creds.expiresAt && Date.parse(creds.expiresAt) - Date.now() > 10 * 60e3)) return null;
     const t = await request(`${API(creds)}/v2/oauth/token/`, form({ client_key: creds.clientKey, client_secret: creds.clientSecret, grant_type: 'refresh_token', refresh_token: creds.refreshToken }))
-      .catch((e) => { throw new ProviderError(`TikTok session expired, log in again (${e.message})`, { status: 401 }); });
+      .catch((e) => { throw refreshError('TikTok', e); });
     return tokenCreds(t, { clientId: creds.clientKey, clientSecret: creds.clientSecret }, creds.baseUrl, creds);
   },
   async connect(creds) {
@@ -49,7 +49,7 @@ export default {
     const privacy = process.env.TIKTOK_AUDITED === '1' && opts.includes('PUBLIC_TO_EVERYONE') ? 'PUBLIC_TO_EVERYONE' : 'SELF_ONLY';
     const size = v.bytes.length;
     const init = tt(await request(`${API(creds)}/v2/post/publish/video/init/`, { method: 'POST', headers: bearer(creds), json: {
-      post_info: { title: text, privacy_level: privacy, disable_comment: false, disable_duet: false, disable_stitch: false },
+      post_info: { title: text, privacy_level: privacy, disable_comment: !!info.comment_disabled, disable_duet: !!info.duet_disabled, disable_stitch: !!info.stitch_disabled },
       source_info: { source: 'FILE_UPLOAD', video_size: size, chunk_size: size, total_chunk_count: 1 } } }));
     if (!init.upload_url || !init.publish_id) throw new ProviderError('TikTok did not return an upload URL', { retryable: true });
     await request(init.upload_url, { method: 'PUT', headers: { 'content-type': v.mime, 'content-range': `bytes 0-${size - 1}/${size}` }, body: v.bytes, timeoutMs: 15 * 60e3 });

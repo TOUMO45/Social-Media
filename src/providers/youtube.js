@@ -1,4 +1,4 @@
-import { request, ProviderError } from './http.js';
+import { request, refreshError, ProviderError } from './http.js';
 
 const API = (c) => c.baseUrl || 'https://www.googleapis.com';
 const TOKEN = (base) => (base ? `${base}/token` : 'https://oauth2.googleapis.com/token');
@@ -21,7 +21,7 @@ export function splitVideoText(text) {
 
 export default {
   id: 'youtube', name: 'YouTube', color: '#ff0000',
-  limit: 5000, countText: (s) => [...s].length,
+  limit: 5000, countText: (s) => Buffer.byteLength(s, 'utf8'), // YouTube counts description bytes
   media: { max: 1, types: ['video/mp4'], maxBytes: 256_000_000, required: true },
   metricsSupported: true, inboxSupported: true, video: true,
   costNote: 'Uploads cost 1,600 of the 10,000 free daily API units (about 6 videos/day). Until Google audits your API project, uploads are private.',
@@ -40,7 +40,7 @@ export default {
   async refresh(creds) {
     if (!creds.refreshToken || (creds.expiresAt && Date.parse(creds.expiresAt) - Date.now() > 5 * 60e3)) return null;
     const t = await request(TOKEN(creds.baseUrl), form({ grant_type: 'refresh_token', refresh_token: creds.refreshToken, client_id: creds.clientId, client_secret: creds.clientSecret }))
-      .catch((e) => { throw new ProviderError(`YouTube session expired, log in again (${e.message})`, { status: 401 }); });
+      .catch((e) => { throw refreshError('YouTube', e); });
     return tokenCreds(t, { clientId: creds.clientId, clientSecret: creds.clientSecret }, creds.baseUrl, creds);
   },
   async connect(creds) {
@@ -80,7 +80,7 @@ export default {
     return (r.items || []).map((t) => { const c = t.snippet.topLevelComment.snippet; return {
       remote_id: t.id, kind: 'comment', author_handle: c.authorDisplayName?.startsWith('@') ? c.authorDisplayName : null, author_name: c.authorDisplayName || 'YouTube user',
       author_avatar: c.authorProfileImageUrl || null, text: c.textOriginal || '', url: `https://www.youtube.com/watch?v=${t.snippet.videoId}&lc=${t.id}`,
-      created_at: c.publishedAt, meta: { video: t.snippet.videoId } }; }).filter((i) => i.author_name !== creds.channelTitle);
+      created_at: c.publishedAt, meta: { video: t.snippet.videoId }, own: c.authorChannelId?.value === creds.channelId }; }).filter((i) => !i.own).map(({ own, ...i }) => i);
   },
   async reply({ creds, item, text }) {
     const r = await request(`${API(creds)}/youtube/v3/comments?part=snippet`, { method: 'POST', headers: bearer(creds), json: { snippet: { parentId: item.remote_id, textOriginal: text } } });

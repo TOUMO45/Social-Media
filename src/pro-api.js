@@ -8,6 +8,7 @@ import { fetchFeed, pollFeeds } from './feeds.js';
 import { config } from './config.js';
 import { claude, trimTo } from './ai.js';
 
+const ROLE_RANK = ['viewer', 'contributor', 'editor', 'admin', 'owner'];
 const str = (v, max, name) => { const s = typeof v === 'string' ? v.trim() : ''; if (s.length > max) throw new HttpError(400, `${name} is too long (max ${max})`); return s; };
 const httpUrl = (u) => { try { const x = new URL(u); return ['http:', 'https:'].includes(x.protocol) ? x.href : null; } catch { return null; } };
 
@@ -40,7 +41,8 @@ export function registerPro({ r, q, db, auth, brand, log, aiBudget }) {
   r.post('/api/brands/:bid/inbox/sync', async (ctx) => {
     auth(ctx); const b = brand(ctx, ctx.params.bid, 'contributor');
     const ids = q('SELECT id FROM accounts WHERE brand_id=?').all(b.id).map((a) => a.id);
-    return { results: await syncInbox(db, { accountIds: ids, force: true }) };
+    // X bills every read: only editors and above can skip the 30-minute X limit.
+    return { results: await syncInbox(db, { accountIds: ids, force: ROLE_RANK.indexOf(b.role) >= ROLE_RANK.indexOf('editor') }) };
   });
   r.patch('/api/inbox/:id', async (ctx) => {
     auth(ctx); const it = inboxItem(ctx, ctx.params.id, 'contributor');

@@ -8,7 +8,8 @@ const locks = new Map();
 export async function freshCreds(db, accountId) {
   const prev = locks.get(accountId) || Promise.resolve();
   let release; const mine = new Promise((r) => { release = r; });
-  locks.set(accountId, prev.then(() => mine));
+  const chain = prev.then(() => mine);
+  locks.set(accountId, chain);
   await prev;
   try {
     const a = db.prepare('SELECT * FROM accounts WHERE id=?').get(accountId);
@@ -22,6 +23,6 @@ export async function freshCreds(db, accountId) {
     return next;
   } finally {
     release();
-    if (locks.get(accountId) === mine) locks.delete(accountId);
+    if (locks.get(accountId) === chain) locks.delete(accountId);
   }
 }

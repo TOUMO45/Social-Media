@@ -93,11 +93,11 @@ async function viewInbox(main) {
   const d = await api('GET', B(`/inbox?status=${st}${net ? `&network=${net}` : ''}${mine ? '&mine=1' : ''}`));
   const members = (await api('GET', B('/members')).catch(() => ({ members: [] }))).members;
   const go = (o) => { const p = new URLSearchParams({ s: st, n: net, mine: mine ? '1' : '', ...o }); for (const [k, v] of [...p]) if (!v) p.delete(k); location.hash = `#/inbox?${p}`; };
-  const syncBtn = h('button', { class: 'btn', onclick: async (e) => {
-    e.currentTarget.disabled = true;
+  const syncBtn = h('button', { class: 'btn', onclick: async (e) => { const btn = e.currentTarget;
+    btn.disabled = true;
     try { const r = await api('POST', B('/inbox/sync'), {}); const added = r.results.reduce((s, x) => s + (x.added || 0), 0); const bad = r.results.filter((x) => !x.ok);
       toast(bad.length ? `${added} new · ${bad.length} error(s): ${bad[0].network}: ${bad[0].error}` : `${added} new message(s)`, !!bad.length); render(); }
-    catch (x) { toast(x.message, true); e.currentTarget.disabled = false; }
+    catch (x) { toast(x.message, true); btn.disabled = false; }
   } }, icon('sync', 16), 'Sync now');
   main.append(h('div', { class: 'top' }, h('h1', {}, 'Inbox'),
     h('div', { class: 'row' }, h('div', { class: 'seg' }, [['open', 'Open'], ['done', 'Done'], ['all', 'All']].map(([k, l]) => h('button', { class: st === k ? 'on' : '', onclick: () => go({ s: k }) }, l))),
@@ -134,19 +134,19 @@ async function viewInbox(main) {
         h('div', { class: 'bubble' }, it.text || '(no text)'),
         it.replied_at && h('div', { class: 'bubble mine' }, h('div', { class: 'small muted' }, `You replied ${fmtDT(it.replied_at)}`), safeUrl(it.reply_url) && h('a', { href: safeUrl(it.reply_url), target: '_blank', rel: 'noopener noreferrer' }, 'View reply ↗')),
         can('editor') ? [box, h('div', { class: 'row between', style: 'margin-top:8px' }, counter, h('div', { class: 'row' },
-          h('button', { class: 'btn sm', onclick: async (e) => {
-            e.currentTarget.disabled = true; fill(sugBox, h('div', { class: 'small muted', style: 'margin-top:8px' }, 'Writing suggestions…'));
+          h('button', { class: 'btn sm', onclick: async (e) => { const btn = e.currentTarget;
+            btn.disabled = true; fill(sugBox, h('div', { class: 'small muted', style: 'margin-top:8px' }, 'Writing suggestions…'));
             try { const r = await api('POST', `/api/inbox/${it.id}/suggest`, {});
               fill(sugBox, h('div', { class: 'ai-box' }, h('div', { class: 'small muted' }, r.source === 'claude' ? 'AI suggestions. Click one to use it.' : 'Quick replies (set ANTHROPIC_API_KEY for AI-written ones). Click to use.'),
                 r.suggestions.map((s) => h('div', { class: 's', style: 'cursor:pointer', onclick: () => { box.value = s; upd(); box.focus(); } }, s)))); }
             catch (x) { fill(sugBox, h('div', { class: 'err' }, x.message)); }
-            e.currentTarget.disabled = false;
+            btn.disabled = false;
           } }, icon('sparkle', 14), 'Suggest replies'),
-          h('button', { class: 'btn primary sm', onclick: async (e) => {
+          h('button', { class: 'btn primary sm', onclick: async (e) => { const btn = e.currentTarget;
             if (!box.value.trim()) return toast('Write a reply first', true);
-            e.currentTarget.disabled = true;
+            btn.disabled = true;
             try { await api('POST', `/api/inbox/${it.id}/reply`, { text: box.value }); toast(`Replied on ${p.name}`); render(); }
-            catch (x) { toast(x.message, true); e.currentTarget.disabled = false; }
+            catch (x) { toast(x.message, true); btn.disabled = false; }
           } }, 'Send reply'))), sugBox] : h('p', { class: 'small muted' }, 'Editors and above can reply. You can still assign and close messages.'),
         can('contributor') && h('div', { class: 'row', style: 'margin-top:16px;padding-top:14px;border-top:1px solid var(--line)' },
           h('span', { class: 'small muted' }, 'Assign to'),
@@ -226,7 +226,7 @@ async function viewTools(main) {
       can('editor') && h('div', { class: 'row' }, h('button', { class: 'btn sm', onclick: async () => { const r = await api('POST', `/api/feeds/${f.id}/check`, {}); toast(r.ok ? `${r.created} new draft(s)` : r.error, !r.ok); render(); } }, 'Check now'),
         h('button', { class: 'btn sm danger', onclick: async () => { await api('DELETE', `/api/feeds/${f.id}`); render(); } }, 'Remove')))) : h('div', { class: 'muted small' }, 'No feeds yet.'),
     can('editor') && [h('label', {}, 'Feed URL'), fUrl, h('label', {}, 'Post template'), fTpl, h('div', { class: 'help' }, 'Use {title} and {link}.'),
-      h('button', { class: 'btn primary', style: 'margin-top:8px', onclick: async (e) => { e.currentTarget.disabled = true; try { const r = await api('POST', B('/feeds'), { url: fUrl.value, template: fTpl.value }); toast(`Added ${r.title || 'feed'}: ${r.created} draft(s)`); render(); } catch (x) { toast(x.message, true); e.currentTarget.disabled = false; } } }, 'Add feed')]);
+      h('button', { class: 'btn primary', style: 'margin-top:8px', onclick: async (e) => { const btn = e.currentTarget; btn.disabled = true; try { const r = await api('POST', B('/feeds'), { url: fUrl.value, template: fTpl.value }); toast(`Added ${r.title || 'feed'}: ${r.created} draft(s)`); render(); } catch (x) { toast(x.message, true); btn.disabled = false; } } }, 'Add feed')]);
   // bio
   const bio = bioRes.bio || { slug: S.brand.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30) || 'my-brand', title: S.brand.name, bio: '', links: [{ label: '', url: '' }], showPosts: true, theme: 'dark' };
   const bSlug = h('input', { type: 'text', value: bio.slug }); const bTitle = h('input', { type: 'text', value: bio.title }); const bBio = h('textarea', { style: 'min-height:60px' }, bio.bio);
@@ -291,7 +291,7 @@ async function boot() {
   route();
 }
 async function loadAccounts() { S.accounts = await api('GET', B('/accounts')); }
-function route() { S.view = (location.hash.replace('#/', '') || 'home').split('?')[0]; render(); }
+function route() { document.querySelectorAll('.modal-bg').forEach((m) => m.remove()); S.view = (location.hash.replace('#/', '') || 'home').split('?')[0]; render(); }
 
 // ---------- auth ----------
 function renderAuth(mode = 'login') {
@@ -496,9 +496,10 @@ async function viewPlanner(main) {
 
 // ---------- posts list ----------
 async function viewPosts(main) {
-  const tab = new URLSearchParams(location.hash.split('?')[1]).get('s') || 'scheduled';
-  const approvals = (await api('GET', B('/posts?status=pending_approval'))).length;
   const map = { approval: 'pending_approval', scheduled: 'scheduled,publishing', drafts: 'draft', published: 'published,partial', failed: 'failed,partial' };
+  const askedTab = new URLSearchParams(location.hash.split('?')[1]).get('s');
+  const tab = map[askedTab] ? askedTab : askedTab === 'draft' ? 'drafts' : 'scheduled';
+  const approvals = (await api('GET', B('/posts?status=pending_approval'))).length;
   const tabLabel = { approval: `Needs approval${approvals ? ` (${approvals})` : ''}` };
   const [posts, activity] = await Promise.all([api('GET', B(`/posts?status=${map[tab]}`)), api('GET', B('/activity'))]);
   if (tab === 'scheduled') posts.reverse();
@@ -513,7 +514,7 @@ async function viewPosts(main) {
         safeUrl(t.remote_url) && h('a', { href: safeUrl(t.remote_url), target: '_blank', rel: 'noopener noreferrer' }, 'open ↗'),
         t.error && h('div', { class: 'small', style: 'color:var(--bad);width:100%' }, t.error)))),
       h('td', { class: 'small', style: 'white-space:nowrap;min-width:190px' }, p.targets.filter((t) => t.metrics_at).map((t) => h('div', {}, `${INITIAL[t.network]}: ♥ ${fmtN(t.likes)} · ↻ ${fmtN(t.reposts)} · 💬 ${fmtN(t.replies)}${t.views != null ? ` · 👁 ${fmtN(t.views)}` : ''}`))),
-      h('td', { class: 'row' },
+      h('td', { class: 'actions' },
         p.status === 'pending_approval' && can('editor') && h('button', { class: 'btn sm primary', onclick: async () => { try { const r = await api('POST', `/api/posts/${p.id}/approve`, {}); toast(r.status === 'scheduled' ? `Approved, scheduled for ${fmtDT(r.scheduled_at)}` : 'Approved'); if (r.status === 'publishing') pollPost(r.id); render(); } catch (x) { toast(x.message, true); } } }, 'Approve'),
         p.status === 'pending_approval' && can('editor') && h('button', { class: 'btn sm', onclick: async () => { const note = prompt('What should change? (sent back as a draft)'); if (note === null) return; await api('POST', `/api/posts/${p.id}/reject`, { note }); toast('Sent back to draft'); render(); } }, 'Send back'),
         ['draft', 'scheduled', 'failed', 'pending_approval'].includes(p.status) && (can('editor') || p.created_by === S.me.user.id) && can('contributor') && h('button', { class: 'btn sm', onclick: () => openComposer(p) }, 'Edit'),
@@ -543,7 +544,7 @@ function openComposer(post = {}) {
   document.addEventListener('keydown', esc);
   const left = h('div'); const right = h('div'); const footer = h('div', { class: 'modal-f' });
   let vtimer;
-  const payload = (action) => ({ body: st.body, media_ids: st.media.map((m) => m.id), action, scheduled_at: action === 'schedule' || action === 'draft' ? new Date(st.when).toISOString() : undefined,
+  const payload = (action) => ({ body: st.body, media_ids: st.media.map((m) => m.id), action, scheduled_at: (action === 'schedule' || action === 'draft') && st.when && !Number.isNaN(Date.parse(st.when)) ? new Date(st.when).toISOString() : undefined,
     targets: [...st.selected].map((id) => ({ account_id: id, body_override: st.overrides[id] || null })) });
   const validate = () => { clearTimeout(vtimer); vtimer = setTimeout(async () => { try { st.errors = (await api('POST', B('/validate'), payload('draft'))).errors; } catch (e) { st.errors = [{ message: e.message }]; } draw(false); }, 250); };
 
@@ -560,6 +561,8 @@ function openComposer(post = {}) {
         editorFor(st.tab),
         S.snippets?.length ? h('div', { class: 'snips' }, h('span', { class: 'small muted' }, 'Insert:'), S.snippets.map((sn) => h('button', { type: 'button', title: sn.body, onclick: (e) => {
           const ta = e.currentTarget.closest('.modal').querySelector('textarea'); if (!ta) return;
+          // On a per-account tab with no custom text yet, start from the main text so it isn't replaced by the snippet alone.
+          if (st.tab !== 'all' && !ta.value && st.body) { ta.value = st.body; ta.selectionStart = ta.selectionEnd = ta.value.length; }
           const a0 = ta.selectionStart ?? ta.value.length; const sep = a0 && !/\s$/.test(ta.value.slice(0, a0)) ? ' ' : '';
           ta.value = ta.value.slice(0, a0) + sep + sn.body + ta.value.slice(ta.selectionEnd ?? a0); ta.dispatchEvent(new Event('input', { bubbles: true })); ta.focus();
         } }, sn.name))) : null,
@@ -632,6 +635,7 @@ function openComposer(post = {}) {
   async function save(action) {
     try {
       const body = payload(action);
+      if (action === 'schedule' && !body.scheduled_at) { toast('Pick a date and time first', true); return; }
       const p = post.id ? await api('PUT', `/api/posts/${post.id}`, body) : await api('POST', B('/posts'), body);
       const msg = p.status === 'pending_approval' ? 'Sent to an editor for approval' : { draft: 'Draft saved', queue: `Queued for ${fmtDT(p.scheduled_at)}`, schedule: `Scheduled for ${fmtDT(p.scheduled_at)}`, now: 'Publishing now…' }[action];
       toast(msg); close(); render();

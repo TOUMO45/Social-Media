@@ -26,9 +26,9 @@ export function createScheduler(db, log = console) {
 
   function refreshPostStatus(postId) {
     const ts = q('SELECT status FROM post_targets WHERE post_id=?').all(postId).map((r) => r.status);
-    if (!ts.length) return;
     let status;
-    if (ts.some((s) => ['pending', 'retry', 'sending'].includes(s))) status = 'publishing';
+    if (!ts.length) status = 'failed'; // every target's account was removed
+    else if (ts.some((s) => ['pending', 'retry', 'sending'].includes(s))) status = 'publishing';
     else if (ts.every((s) => s === 'published')) status = 'published';
     else if (ts.some((s) => s === 'published')) status = 'partial';
     else status = 'failed';
@@ -81,7 +81,9 @@ export function createScheduler(db, log = console) {
         q(`UPDATE post_targets SET status='failed', error='Interrupted while sending. Check the network before retrying to avoid a duplicate.' WHERE id=?`).run(t.id);
         refreshPostStatus(t.post_id);
       }
-      // 3. Send due targets.
+      // 3. Posts left with nothing to send (e.g. their accounts were disconnected) get a final status.
+      for (const p of q(`SELECT p.id FROM posts p WHERE p.status='publishing' AND NOT EXISTS (SELECT 1 FROM post_targets t WHERE t.post_id=p.id AND t.status IN ('pending','retry','sending'))`).all()) refreshPostStatus(p.id);
+      // 4. Send due targets.
       const due = q(`SELECT t.* FROM post_targets t JOIN posts p ON p.id=t.post_id
         WHERE p.status='publishing' AND t.status IN ('pending','retry') AND (t.next_attempt_at IS NULL OR t.next_attempt_at<=?)
         ORDER BY p.scheduled_at LIMIT 50`).all(now);
@@ -123,7 +125,7 @@ export function createScheduler(db, log = console) {
   }
 
   return {
-    tick, refreshMetrics,
+    tick, refreshMetrics, refreshPostStatus,
     syncInbox: (o) => syncInbox(db, o), pollFeeds: (o) => pollFeeds(db, o),
     start() {
       itimer = setInterval(() => syncInbox(db).catch(() => {}), Number(process.env.INBOX_INTERVAL_MS || 10 * 60e3)); itimer.unref?.();

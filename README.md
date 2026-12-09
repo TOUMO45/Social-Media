@@ -42,7 +42,7 @@ Plain Node.js 22, **zero npm dependencies**, SQLite built in.
 
 ## How it was tested
 
-`npm test` runs 25 tests. The end-to-end tests drive the real API against the mock platforms: connect all 7 networks, reject bad credentials (including a wrong X OAuth signature), validate limits, publish text and images to all 7, retry on 500, stop on 401, schedule and queue, refresh metrics, export CSV, and check that one user cannot read or change another user's data. The X OAuth 1.0a signer is checked against the official example from X's docs. Further tests cover the login flows for X (PKCE, rotating refresh tokens, two posts refreshing at once) and LinkedIn, posts with images on both, a replayed login callback, and every team role's limits.
+`npm test` runs 26 tests. The end-to-end tests drive the real API against the mock platforms: connect all 7 networks, reject bad credentials (including a wrong X OAuth signature), validate limits, publish text and images to all 7, retry on 500, stop on 401, schedule and queue, refresh metrics, export CSV, and check that one user cannot read or change another user's data. The X OAuth 1.0a signer is checked against the official example from X's docs. Further tests cover the login flows for X (PKCE, rotating refresh tokens, two posts refreshing at once) and LinkedIn, posts with images on both, a replayed login callback, and every team role's limits.
 
 Four more tests cover YouTube and TikTok login plus video upload, the inbox on six networks (sync, dedupe, replies, roles), snippets, RSS and Atom import, the link-in-bio page (HTML escaping, unsafe links refused) and the period comparison.
 

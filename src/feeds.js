@@ -3,9 +3,15 @@ import { request, assertSafeBaseUrl } from './providers/http.js';
 import { newId } from './crypto.js';
 import { nowIso } from './db.js';
 
-const decode = (s = '') => s.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1').replace(/<[^>]+>/g, '')
-  .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'")
-  .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n))).replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
+const NAMED = { lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', hellip: '…', mdash: '—', ndash: '–', rsquo: '’', lsquo: '‘', rdquo: '”', ldquo: '“', copy: '©', reg: '®', trade: '™', eacute: 'é', egrave: 'è', agrave: 'à', ccedil: 'ç', amp: '&' };
+const entities = (s) => s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e) => {
+  if (e[0] === '#') { const n = e[1].toLowerCase() === 'x' ? parseInt(e.slice(2), 16) : Number(e.slice(1)); return n > 0 && n < 0x110000 ? String.fromCodePoint(n) : m; }
+  return NAMED[e.toLowerCase()] ?? m;
+});
+// Text outside CDATA is XML-escaped markup; text inside CDATA is raw HTML. Both end up as plain text.
+const decode = (s = '') => s.split(/(<!\[CDATA\[[\s\S]*?\]\]>)/).map((part) => (part.startsWith('<![CDATA[')
+  ? entities(part.slice(9, -3).replace(/<\/?[a-zA-Z][^>]*>/g, ''))
+  : entities(entities(part.replace(/<\/?[a-zA-Z][^>]*>/g, '')).replace(/<\/?[a-zA-Z][^>]*>/g, '')))).join('').replace(/\s+/g, ' ').trim();
 const tag = (xml, name) => { const m = xml.match(new RegExp(`<${name}(?:\\s[^>]*)?>([\\s\\S]*?)</${name}>`, 'i')); return m ? decode(m[1]) : ''; };
 
 export function parseFeed(xml) {
@@ -29,11 +35,26 @@ export function parseFeed(xml) {
   return { title: tag(head, 'title').slice(0, 200) || null, items };
 }
 
+const MAX_FEED_BYTES = 5 * 1024 * 1024;
+/** Fetch a feed, following up to 5 redirects and re-checking every hop against private addresses. */
 export async function fetchFeed(url) {
-  await assertSafeBaseUrl(url);
-  const r = await request(url, { headers: { accept: 'application/rss+xml, application/atom+xml, application/xml, text/xml' }, timeoutMs: 15000 });
-  return parseFeed(typeof r === 'string' ? r : '');
+  let current = url;
+  for (let hop = 0; hop < 6; hop++) {
+    await assertSafeBaseUrl(current);
+    const r = await request(current, { headers: { accept: 'application/rss+xml, application/atom+xml, application/xml, text/xml' }, timeoutMs: 15000, raw: true, redirect: 'manual' });
+    if (r.status >= 300 && r.status < 400) {
+      const loc = r.headers.get('location');
+      if (!loc) throw new Error(`Redirect (${r.status}) without a location`);
+      current = new URL(loc, current).href; continue;
+    }
+    const text = typeof r.data === 'string' ? r.data : '';
+    if (Buffer.byteLength(text) > MAX_FEED_BYTES) throw new Error('Feed is larger than 5 MB');
+    return parseFeed(text);
+  }
+  throw new Error('Too many redirects');
 }
+
+const busy = new Set(); // feeds being checked right now (no duplicate drafts from overlapping checks)
 
 /** Poll feeds; new items become drafts. A new feed imports its 3 newest items, then only new ones. */
 export async function pollFeeds(db, { feedIds } = {}) {
@@ -41,6 +62,8 @@ export async function pollFeeds(db, { feedIds } = {}) {
   const feeds = feedIds ? feedIds.map((id) => q('SELECT * FROM feeds WHERE id=?').get(id)).filter(Boolean) : q('SELECT * FROM feeds').all();
   const results = [];
   for (const f of feeds) {
+    if (busy.has(f.id)) { results.push({ feed: f.id, ok: true, created: 0, skipped: 'already checking' }); continue; }
+    busy.add(f.id);
     try {
       const parsed = await fetchFeed(f.url);
       const seen = new Set(JSON.parse(f.seen_json || '[]'));
@@ -49,7 +72,7 @@ export async function pollFeeds(db, { feedIds } = {}) {
       if (first) fresh = fresh.slice(0, 3);
       let created = 0;
       for (const it of fresh.slice(0, 10).reverse()) {
-        const body = f.template.replaceAll('{title}', it.title).replaceAll('{link}', it.link).trim().slice(0, 5000);
+        const body = f.template.replaceAll('{title}', () => it.title).replaceAll('{link}', () => it.link).trim().slice(0, 5000);
         q(`INSERT INTO posts(id,brand_id,body,media_ids,status,created_by) VALUES(?,?,?,?,?,?)`).run(newId(), f.brand_id, body, '[]', 'draft', f.created_by);
         created++;
       }
@@ -60,7 +83,7 @@ export async function pollFeeds(db, { feedIds } = {}) {
     } catch (e) {
       q('UPDATE feeds SET last_checked_at=?, last_error=? WHERE id=?').run(nowIso(), String(e.message).slice(0, 300), f.id);
       results.push({ feed: f.id, ok: false, error: e.message });
-    }
+    } finally { busy.delete(f.id); }
   }
   return results;
 }

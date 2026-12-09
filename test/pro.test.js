@@ -157,3 +157,25 @@ test('Analytics returns the previous period for comparison', async () => {
   assert.ok(a.previous && typeof a.previous.engagement === 'number');
   assert.ok(typeof a.totals.views === 'number');
 });
+
+test('Review fixes: feed redirects, SSRF via mock-URL userinfo, posts never stuck after an account is removed, refresh errors', async () => {
+  const { assertSafeBaseUrl, refreshError } = await import('../src/providers/http.js');
+  const port = new URL(process.env.MOCK_URL).port;
+  await assert.rejects(assertSafeBaseUrl(`http://127.0.0.1:${port}@10.0.0.5:8080/x`));
+  await assert.rejects(assertSafeBaseUrl('https://user:pw@example.com/'));
+  // Feed behind a redirect works, and the redirect target is checked too.
+  const f = await owner.api('POST', `/api/brands/${brandId}/feeds`, { url: `${process.env.MOCK_URL}/rss/moved` });
+  assert.equal(f.title, 'Atom Demo');
+  // Temporary refresh failures are retryable, rejected grants are not.
+  assert.equal(refreshError('X', { status: 503, message: 'down' }).retryable, true);
+  assert.equal(refreshError('X', { status: 400, message: 'invalid_grant' }).status, 401);
+  // A scheduled post whose only account is disconnected ends as failed, not stuck in publishing.
+  const demo = await DEMO();
+  const acc = await owner.api('POST', `/api/brands/${brandId}/accounts`, { network: 'telegram', credentials: demo.telegram, sandbox: true });
+  const p = await owner.api('POST', `/api/brands/${brandId}/posts`, { body: 'Soon', action: 'schedule', scheduled_at: new Date(Date.now() + 1500).toISOString(), targets: [{ account_id: acc.id }] });
+  await owner.api('DELETE', `/api/accounts/${acc.id}`);
+  await new Promise((r) => setTimeout(r, 1700));
+  await app.scheduler.tick();
+  assert.equal((await owner.api('GET', `/api/posts/${p.id}`)).status, 'failed');
+  await owner.api('DELETE', `/api/posts/${p.id}`); // and it can be deleted
+});

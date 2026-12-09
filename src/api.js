@@ -213,7 +213,9 @@ export function createApi(db, scheduler) {
   r.delete('/api/accounts/:id', async (ctx) => {
     auth(ctx);
     const a = memberAccount(ctx, ctx.params.id, 'admin');
+    const affected = q(`SELECT DISTINCT post_id FROM post_targets WHERE account_id=?`).all(a.id).map((x) => x.post_id);
     q('DELETE FROM accounts WHERE id=?').run(a.id);
+    for (const pid of affected) { const st = q('SELECT status FROM posts WHERE id=?').get(pid)?.status; if (['publishing', 'partial', 'failed', 'published'].includes(st)) scheduler.refreshPostStatus(pid); }
     log(a.brand_id, ctx.user, 'account', `Disconnected ${a.network} ${a.handle}`);
     return { ok: true };
   });
@@ -223,7 +225,7 @@ export function createApi(db, scheduler) {
   function sniff(buf) {
     for (const [mime, sig] of SNIFF) if (sig.every((b, i) => buf[i] === b)) return mime;
     if (buf.subarray(0, 4).toString() === 'RIFF' && buf.subarray(8, 12).toString() === 'WEBP') return 'image/webp';
-    if (buf.subarray(4, 8).toString() === 'ftyp') return 'video/mp4';
+    if (buf.subarray(4, 8).toString() === 'ftyp' && /^(isom|iso[2-6]|mp41|mp42|avc1|M4V |mmp4|dash|MSNV)$/.test(buf.subarray(8, 12).toString('latin1'))) return 'video/mp4';
     return null;
   }
   r.post('/api/brands/:bid/media', async (ctx) => {

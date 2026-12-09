@@ -66,6 +66,7 @@ export function createMock() {
 
     if (path === '/rss/blog.xml') { res.writeHead(200, { 'content-type': 'application/rss+xml' }); return res.end(`<?xml version="1.0"?><rss version="2.0"><channel><title>Demo Blog &amp; News</title>
 ${rssItems.map((i) => `<item><title><![CDATA[${i.title}]]></title><link>${i.link}</link><guid>${i.link}</guid><pubDate>${i.date}</pubDate></item>`).join('')}</channel></rss>`); }
+    if (path === '/rss/moved') { res.writeHead(301, { location: '/rss/atom.xml' }); return res.end(); }
     if (path === '/rss/atom.xml') { res.writeHead(200, { 'content-type': 'application/atom+xml' }); return res.end(`<feed xmlns="http://www.w3.org/2005/Atom"><title>Atom Demo</title><entry><title>Atom post</title><link rel="alternate" href="https://blog.mock/atom-1"/><id>urn:1</id><updated>2026-12-01T10:00:00Z</updated></entry></feed>`); }
     if (path === '/__mock/rss/add' && m === 'POST') { rssItems.unshift({ title: bodyJson.title, link: bodyJson.link, date: new Date().toUTCString() }); return json(res, 200, { ok: true }); }
     // ---- Inbox: mentions, replies and comments (same shapes as the real APIs) ----

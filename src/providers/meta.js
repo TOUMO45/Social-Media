@@ -39,7 +39,7 @@ export const facebook = {
   inboxSupported: true,
   /** Comments on the Page's recent posts (needs pages_read_user_content + pages_manage_engagement). */
   async inbox({ creds }) {
-    const r = await request(`${graph(creds)}/${encodeURIComponent(creds.pageId)}/feed?${q({ fields: 'id,permalink_url,comments.limit(25){id,from{id,name},message,created_time,permalink_url}', limit: '10', access_token: creds.accessToken })}`);
+    const r = await request(`${graph(creds)}/${encodeURIComponent(creds.pageId)}/feed?${q({ fields: 'id,permalink_url,comments.order(reverse_chronological).limit(25){id,from{id,name},message,created_time,permalink_url}', limit: '10', access_token: creds.accessToken })}`);
     const out = [];
     for (const p of r.data || []) for (const c of p.comments?.data || []) {
       if (c.from?.id === creds.pageId) continue;
@@ -111,7 +111,7 @@ export const instagram = {
   inboxSupported: true,
   /** Comments on recent media (needs instagram_manage_comments). */
   async inbox({ creds }) {
-    const r = await request(`${graph(creds)}/${encodeURIComponent(creds.igUserId)}/media?${q({ fields: 'id,permalink,comments.limit(25){id,username,text,timestamp}', limit: '10', access_token: creds.accessToken })}`);
+    const r = await request(`${graph(creds)}/${encodeURIComponent(creds.igUserId)}/media?${q({ fields: 'id,permalink,comments.order(reverse_chronological).limit(25){id,username,text,timestamp}', limit: '10', access_token: creds.accessToken })}`);
     const out = [];
     for (const m of r.data || []) for (const c of m.comments?.data || []) {
       if (creds.username && c.username === creds.username) continue;
