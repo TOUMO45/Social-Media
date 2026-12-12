@@ -16,7 +16,7 @@ export function securityHeaders(res) {
 export function parseCookies(req) {
   const out = {};
   for (const part of (req.headers.cookie || '').split(';')) {
-    const i = part.indexOf('='); if (i > 0) out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim());
+    const i = part.indexOf('='); if (i > 0) { try { out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim()); } catch { /* ignore malformed cookie */ } }
   }
   return out;
 }
@@ -42,7 +42,8 @@ export function send(res, status, data, headers = {}) {
 
 export function serveStatic(root, req, res) {
   const url = new URL(req.url, 'http://x');
-  let p = normalize(decodeURIComponent(url.pathname)).replace(/^(\.\.[/\\])+/, '');
+  let p;
+  try { p = normalize(decodeURIComponent(url.pathname)).replace(/^(\.\.[/\\])+/, ''); } catch { res.writeHead(400); res.end('Bad request'); return true; }
   let file = join(root, p);
   if (!file.startsWith(root)) return false;
   let st; try { st = statSync(file); } catch { st = null; }

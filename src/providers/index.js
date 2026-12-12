@@ -4,13 +4,13 @@ import telegram from './telegram.js';
 import x from './x.js';
 import linkedin from './linkedin.js';
 import { facebook, instagram } from './meta.js';
+import youtube from './youtube.js';
+import tiktok from './tiktok.js';
 
-export const providers = { bluesky, mastodon, telegram, x, linkedin, facebook, instagram };
+export const providers = { x, linkedin, youtube, tiktok, facebook, instagram, bluesky, mastodon, telegram };
 
 /** Planned networks that need platform review before they can be built against for real. */
 export const planned = [
-  { id: 'tiktok', name: 'TikTok', reason: 'Content Posting API audit required (posts are private until approved).' },
-  { id: 'youtube', name: 'YouTube', reason: 'Google OAuth verification + upload quota.' },
   { id: 'pinterest', name: 'Pinterest', reason: 'Standard access review.' },
   { id: 'threads', name: 'Threads', reason: 'Meta permissions threads_content_publish.' },
   { id: 'gbp', name: 'Google Business Profile', reason: 'API access request.' },
@@ -18,7 +18,7 @@ export const planned = [
 
 export function publicInfo(p) {
   return { id: p.id, name: p.name, color: p.color, limit: p.limit, captionLimit: p.captionLimit || null, media: p.media,
-    metricsSupported: p.metricsSupported, costNote: p.costNote || null, needsPublicUrl: !!p.needsPublicUrl,
+    metricsSupported: p.metricsSupported, inboxSupported: !!p.inboxSupported, video: !!p.video, costNote: p.costNote || null, needsPublicUrl: !!p.needsPublicUrl,
     fields: p.fields.map(({ key, label, placeholder, secret, help }) => ({ key, label, placeholder, secret: !!secret, help })) };
 }
 

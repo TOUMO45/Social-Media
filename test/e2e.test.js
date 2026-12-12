@@ -96,6 +96,10 @@ test('publish now to all networks, with images where supported', async () => {
   assert.equal(bsky.images, 1); assert.equal(bsky.facets, 2, 'link + hashtag facets');
   assert.equal(feed.find((f) => f.network === 'instagram').images, 2);
   assert.match(feed.find((f) => f.network === 'linkedin').text, /\\\(escaped chars\\\) \\#tags/);
+  // The activity log says what happened in plain words, not "scheduled for <ISO time>" for a post sent now.
+  const act = await api('GET', `/api/brands/${brandId}/activity`);
+  assert.ok(act.some((x) => x.detail === 'Created post (publish now)'), JSON.stringify(act.map((x) => x.detail)));
+  assert.ok(!act.some((x) => /\d{2}:\d{2}:\d{2}\.\d{3}Z/.test(x.detail)), 'no raw ISO timestamps in activity');
 });
 
 test('retry with backoff on 500, permanent failure on 401, manual retry', async () => {
@@ -140,6 +144,10 @@ test('scheduling: future post waits, then publishes when due; queue picks a slot
 });
 
 test('analytics: metrics refresh, followers, top posts, best times, CSV', async () => {
+  // Before any metrics come back, nothing has engagement: there is no "best time" to claim yet.
+  const pre = await api('GET', `/api/brands/${brandId}/analytics?days=30`);
+  assert.ok(pre.totals.posts > 0); assert.equal(pre.totals.engagement, 0);
+  assert.deepEqual(pre.bestTimes, [], 'slots with zero engagement are not best times');
   const r = await api('POST', `/api/brands/${brandId}/metrics/refresh`, {});
   assert.ok(r.results.every((x) => x.ok), JSON.stringify(r.results));
   const a = await api('GET', `/api/brands/${brandId}/analytics?days=30`);

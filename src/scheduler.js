@@ -2,16 +2,18 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { providers } from './providers/index.js';
 import { publicMediaUrl } from './providers/meta.js';
-import { decrypt } from './crypto.js';
+import { freshCreds } from './creds.js';
 import { config } from './config.js';
 import { nowIso } from './db.js';
+import { syncInbox } from './inbox.js';
+import { pollFeeds } from './feeds.js';
 
 const BACKOFF_MIN = [1, 5, 15, 60];
 const MAX_ATTEMPTS = 5;
 const STUCK_MS = 10 * 60 * 1000;
 
 export function createScheduler(db, log = console) {
-  let busy = false; let again = false; let timer; let mtimer;
+  let busy = false; let again = false; let timer; let mtimer; let itimer; let ftimer;
   const q = (sql) => db.prepare(sql);
 
   function loadMedia(ids) {
@@ -24,9 +26,9 @@ export function createScheduler(db, log = console) {
 
   function refreshPostStatus(postId) {
     const ts = q('SELECT status FROM post_targets WHERE post_id=?').all(postId).map((r) => r.status);
-    if (!ts.length) return;
     let status;
-    if (ts.some((s) => ['pending', 'retry', 'sending'].includes(s))) status = 'publishing';
+    if (!ts.length) status = 'failed'; // every target's account was removed
+    else if (ts.some((s) => ['pending', 'retry', 'sending'].includes(s))) status = 'publishing';
     else if (ts.every((s) => s === 'published')) status = 'published';
     else if (ts.some((s) => s === 'published')) status = 'partial';
     else status = 'failed';
@@ -42,9 +44,10 @@ export function createScheduler(db, log = console) {
     const acct = q('SELECT * FROM accounts WHERE id=?').get(t.account_id);
     const post = q('SELECT * FROM posts WHERE id=?').get(t.post_id);
     const p = providers[acct?.network];
+    if (!post) return; // deleted meanwhile
     try {
       if (!acct || !p) throw Object.assign(new Error('Account or network no longer available'), { retryable: false });
-      const creds = decrypt(acct.credentials_enc);
+      const creds = await freshCreds(db, acct.id);
       const media = loadMedia(JSON.parse(post.media_ids));
       const text = t.body_override ?? post.body;
       const r = await p.publish({ creds, text, media, idempotencyKey: t.id });
@@ -78,7 +81,9 @@ export function createScheduler(db, log = console) {
         q(`UPDATE post_targets SET status='failed', error='Interrupted while sending. Check the network before retrying to avoid a duplicate.' WHERE id=?`).run(t.id);
         refreshPostStatus(t.post_id);
       }
-      // 3. Send due targets.
+      // 3. Posts left with nothing to send (e.g. their accounts were disconnected) get a final status.
+      for (const p of q(`SELECT p.id FROM posts p WHERE p.status='publishing' AND NOT EXISTS (SELECT 1 FROM post_targets t WHERE t.post_id=p.id AND t.status IN ('pending','retry','sending'))`).all()) refreshPostStatus(p.id);
+      // 4. Send due targets.
       const due = q(`SELECT t.* FROM post_targets t JOIN posts p ON p.id=t.post_id
         WHERE p.status='publishing' AND t.status IN ('pending','retry') AND (t.next_attempt_at IS NULL OR t.next_attempt_at<=?)
         ORDER BY p.scheduled_at LIMIT 50`).all(now);
@@ -100,7 +105,7 @@ export function createScheduler(db, log = console) {
       const stale = targets.filter((t) => !t.metrics_at || Date.now() - Date.parse(t.metrics_at) >= minAgeMs);
       if (a.network === 'x' && !stale.length && !force) continue;
       try {
-        const r = await p.metrics({ creds: decrypt(a.credentials_enc), remoteIds: stale.map((t) => t.remote_id) });
+        const r = await p.metrics({ creds: await freshCreds(db, a.id), remoteIds: stale.map((t) => t.remote_id) });
         const at = nowIso();
         for (const t of stale) {
           const m = r.posts[t.remote_id];
@@ -120,12 +125,15 @@ export function createScheduler(db, log = console) {
   }
 
   return {
-    tick, refreshMetrics,
+    tick, refreshMetrics, refreshPostStatus,
+    syncInbox: (o) => syncInbox(db, o), pollFeeds: (o) => pollFeeds(db, o),
     start() {
+      itimer = setInterval(() => syncInbox(db).catch(() => {}), Number(process.env.INBOX_INTERVAL_MS || 10 * 60e3)); itimer.unref?.();
+      ftimer = setInterval(() => pollFeeds(db).catch(() => {}), Number(process.env.FEEDS_INTERVAL_MS || 30 * 60e3)); ftimer.unref?.();
       timer = setInterval(tick, config.schedulerIntervalMs); timer.unref?.();
       mtimer = setInterval(() => refreshMetrics().catch(() => {}), config.metricsIntervalMs); mtimer.unref?.();
       tick();
     },
-    stop() { clearInterval(timer); clearInterval(mtimer); },
+    stop() { clearInterval(timer); clearInterval(mtimer); clearInterval(itimer); clearInterval(ftimer); },
   };
 }

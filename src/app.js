@@ -4,6 +4,7 @@ import { openDb } from './db.js';
 import { createScheduler } from './scheduler.js';
 import { createApi } from './api.js';
 import { HttpError, send, serveStatic, securityHeaders } from './web.js';
+import { renderBio } from './pro-api.js';
 import { ROOT, config } from './config.js';
 
 export function createApp({ dbFile } = {}) {
@@ -18,6 +19,12 @@ export function createApp({ dbFile } = {}) {
     const isApi = url.pathname.startsWith('/api/') || url.pathname.startsWith('/m/');
     if (!isApi) {
       if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, { error: 'Method not allowed' });
+      const bio = url.pathname.match(/^\/bio\/([a-z0-9][a-z0-9-]{2,39})$/);
+      if (bio) {
+        const html = renderBio(db, bio[1]);
+        res.writeHead(html ? 200 : 404, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'public, max-age=60' });
+        return res.end(html || '<!doctype html><title>Not found</title><p>This page does not exist.</p>');
+      }
       return serveStatic(publicDir, req, res);
     }
     const ctx = { req, res, headers: {}, params: {} };
