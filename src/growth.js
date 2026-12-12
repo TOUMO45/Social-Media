@@ -104,10 +104,28 @@ const SOURCES = {
 };
 const SOURCE_NAMES = { google: 'Google Trends', mastodon: 'Mastodon (mastodon.social)', bluesky: 'Bluesky', hn: 'Hacker News' };
 
-function relevance(item, prof) {
-  const hay = `${item.title} ${item.context || ''}`.toLowerCase();
-  const words = [...prof.keywords, ...prof.niche.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 3)];
-  const hits = [...new Set(words)].filter((w) => hay.includes(w));
+// Lowercase words of a text. camelCase splitting turns hashtags into words ("#AIMarketing" → ai, marketing).
+const words = (s, splitCamel = false) => (splitCamel ? String(s || '').replace(/([\p{Ll}\p{N}])(\p{Lu})/gu, '$1 $2').replace(/(\p{Lu}+)(\p{Lu}\p{Ll})/gu, '$1 $2') : String(s || ''))
+  .toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+const plurals = (w) => [w, `${w}s`, `${w}es`, ...(w.endsWith('y') ? [`${w.slice(0, -1)}ies`] : [])];
+
+/** A keyword matches whole words only (a plain plural is fine), so "ai" does not match "mountain" or "emails".
+ *  The text is checked as written and with camelCase split, so both "LinkedIn" and "#AIMarketing" match. */
+export function relevance(item, prof) {
+  const text = `${item.title} ${item.context || ''}`;
+  const hays = [words(text), words(text, true)];
+  const terms = [...prof.keywords, ...words(prof.niche).filter((w) => w.length > 3)];
+  const hits = [...new Set(terms)].filter((term) => {
+    const k = words(term);
+    if (!k.length) return false;
+    const last = new Set(plurals(k[k.length - 1]));
+    return hays.some((hay) => {
+      for (let i = 0; i + k.length <= hay.length; i++) {
+        if (k.slice(0, -1).every((w, j) => hay[i + j] === w) && last.has(hay[i + k.length - 1])) return true;
+      }
+      return false;
+    });
+  });
   return { score: Math.min(1, hits.length / 2), matched: hits };
 }
 
@@ -176,7 +194,7 @@ export function verify(out, nets, trendPool) {
     ideas, next_7_days: (out.next_7_days || []).slice(0, 7).filter((d) => Number.isInteger(d.idea) && ideas[d.idea]) };
 }
 
-function rulesStrategy({ prof, perf, trendPool, nets, brandTz }) {
+export function rulesStrategy({ prof, perf, trendPool, nets, brandTz }) {
   const allowed = nets.length ? nets : ['x', 'linkedin'];
   const bestTime = perf.insights.find((i) => i.kind === 'time');
   const when = bestTime ? `${WD[bestTime.weekday]} ${String(bestTime.hour).padStart(2, '0')}:00 (${brandTz})` : 'Weekdays 09:00–11:00 (default until you have data)';
@@ -187,11 +205,11 @@ function rulesStrategy({ prof, perf, trendPool, nets, brandTz }) {
   trendPool.slice(0, 4).forEach((t, i) => {
     const network = allowed[i % allowed.length];
     const draft = i % 2 === 0
-      ? `Everyone is talking about "${t.title}".\n\nHere's what it means for ${prof.audience || 'people in ' + topic}:\n\n1. \n2. \n3. \n\nWhat's your take?`
+      ? `Everyone is talking about “${t.title}”.\n\nHere's what it means for ${prof.audience || 'people in ' + topic}:\n\n1. \n2. \n3. \n\nWhat's your take?`
       : `${t.title}: my honest take as someone working in ${topic}.\n\n[Your point of view in 2–3 lines]\n\nAgree or disagree?`;
     ideas.push({ title: `React to: ${t.title.slice(0, 80)}`, network, format: winning.includes('list') ? 'list' : 'text', why_now: `Trending on ${t.sourceName}${t.metric ? ` (${t.metric} ${t.metricLabel})` : ''}${t.matched?.length ? `; matches your keywords: ${t.matched.join(', ')}` : ''}.`, hook: draft.split('\n')[0], draft: trimTo(`${draft}\n\n${tags.join(' ')}`.trim(), providers[network]), trimmed: false, hashtags: tags, best_time: when, score: Math.round(60 + t.rank * 35), trend: { title: t.title, url: t.url, source: t.sourceName, sandbox: t.sandbox } });
   });
-  if (perf.top[0]) ideas.push({ title: 'Remix your best post', network: perf.top[0].network, format: 'text', why_now: `Your top post got ${perf.top[0].eng} engagements. A new angle on a proven topic is the safest bet.`, hook: '', draft: trimTo(`A follow-up to my most popular post:\n\n"${perf.top[0].text.slice(0, 120)}"\n\nWhat I've learned since: `, providers[perf.top[0].network]), trimmed: false, hashtags: tags, best_time: when, score: 70, trend: null });
+  if (perf.top[0]) ideas.push({ title: 'Remix your best post', network: perf.top[0].network, format: 'text', why_now: `Your top post got ${perf.top[0].eng} engagements. A new angle on a proven topic is the safest bet.`, hook: '', draft: trimTo(`A follow-up to my most popular post:\n\n“${perf.top[0].text.slice(0, 120)}”\n\nWhat I've learned since: `, providers[perf.top[0].network]), trimmed: false, hashtags: tags, best_time: when, score: 70, trend: null });
   ideas.push({ title: 'Ask your audience a question', network: allowed[0], format: 'poll-style question', why_now: winning.includes('question') ? 'Question posts beat your average engagement.' : 'Questions invite replies, which most networks rank highly.', hook: '', draft: trimTo(`Quick question for ${prof.audience || 'everyone in ' + topic}:\n\nWhat's the one thing about ${topic} you wish someone had told you earlier?`, providers[allowed[0]]), trimmed: false, hashtags: [], best_time: when, score: 62, trend: null });
   return { source: 'rules', summary: `Rules-based plan (no ANTHROPIC_API_KEY set). Built from ${perf.posts} of your posts and ${trendPool.length} trending items that best match your niche. Add an Anthropic API key for a full AI strategy with tailored drafts.`,
     positioning: prof.niche ? `The go-to voice on ${prof.niche}${prof.audience ? ` for ${prof.audience}` : ''}.` : 'Fill in your niche to get positioning advice.',
