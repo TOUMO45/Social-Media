@@ -331,7 +331,7 @@ export function createApi(db, scheduler) {
       for (const t of targets) q('INSERT INTO post_targets(id,post_id,account_id,body_override) VALUES(?,?,?,?)').run(newId(), id, t.account_id, t.body_override);
       db.exec('COMMIT');
     } catch (e) { db.exec('ROLLBACK'); throw e; }
-    log(b.id, ctx.user, needsApproval ? 'approval' : 'post', needsApproval ? `Submitted a post for approval (${action})` : `${opts.approving ? 'Approved' : existing ? 'Updated' : 'Created'} post (${status}${at ? ' for ' + at : ''})`);
+    log(b.id, ctx.user, needsApproval ? 'approval' : 'post', needsApproval ? `Submitted a post for approval (${action})` : `${opts.approving ? 'Approved' : existing ? 'Updated' : 'Created'} post (${action === 'now' ? 'publish now' : `${status}${at ? ` for ${at.slice(0, 16).replace('T', ' ')} UTC` : ''}`})`);
     if (action === 'now') setImmediate(() => scheduler.tick());
     return postView(q('SELECT * FROM posts WHERE id=?').get(id));
   }

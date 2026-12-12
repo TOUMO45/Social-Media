@@ -96,6 +96,10 @@ test('publish now to all networks, with images where supported', async () => {
   assert.equal(bsky.images, 1); assert.equal(bsky.facets, 2, 'link + hashtag facets');
   assert.equal(feed.find((f) => f.network === 'instagram').images, 2);
   assert.match(feed.find((f) => f.network === 'linkedin').text, /\\\(escaped chars\\\) \\#tags/);
+  // The activity log says what happened in plain words, not "scheduled for <ISO time>" for a post sent now.
+  const act = await api('GET', `/api/brands/${brandId}/activity`);
+  assert.ok(act.some((x) => x.detail === 'Created post (publish now)'), JSON.stringify(act.map((x) => x.detail)));
+  assert.ok(!act.some((x) => /\d{2}:\d{2}:\d{2}\.\d{3}Z/.test(x.detail)), 'no raw ISO timestamps in activity');
 });
 
 test('retry with backoff on 500, permanent failure on 401, manual retry', async () => {
