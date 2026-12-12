@@ -442,7 +442,8 @@ export function createApi(db, scheduler) {
     for (const t of rows) { const lp = localParts(new Date(t.published_at), b.tz); const c = heat[lp.wd][lp.h]; c.n++; c.e += eng(t); }
     const heatmap = heat.map((row) => row.map((c) => (c.n ? +(c.e / c.n).toFixed(2) : null)));
     const best = [];
-    heatmap.forEach((row, wd) => row.forEach((v, h) => { if (v != null) best.push({ weekday: wd, hour: h, avg: v, posts: heat[wd][h].n }); }));
+    // Only slots that earned engagement can be a "best time"; all-zero data has no best slot yet.
+    heatmap.forEach((row, wd) => row.forEach((v, h) => { if (v > 0) best.push({ weekday: wd, hour: h, avg: v, posts: heat[wd][h].n }); }));
     best.sort((a, b2) => b2.avg - a.avg);
     const accounts = q('SELECT id, network, handle, followers FROM accounts WHERE brand_id=?').all(b.id).map((a) => ({
       ...a, history: q('SELECT day, followers FROM follower_history WHERE account_id=? AND day>=? ORDER BY day').all(a.id, since.slice(0, 10)),

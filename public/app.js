@@ -189,9 +189,11 @@ async function viewReport(main) {
     h('ul', {},
       h('li', {}, `${a.totals.posts} posts published across ${a.byNetwork.length} network(s), with ${fmtN(a.totals.engagement)} engagements${a.previous ? ` (previous ${days} days: ${fmtN(a.previous.engagement)})` : ''}.`),
       a.totals.views ? h('li', {}, `Engagement rate on measured views: ${rate}.`) : null,
-      a.byNetwork.length ? h('li', {}, `Strongest network: ${netInfo([...a.byNetwork].sort((x, y) => y.engagement / (y.posts || 1) - x.engagement / (x.posts || 1))[0].network).name} by engagement per post.`) : null,
+      // With no engagement measured, "strongest network" or "top post" would be a guess, so say so instead.
+      a.totals.posts && !a.totals.engagement ? h('li', {}, 'No engagement measured yet, so there is no strongest network, best time or top post to report.') : null,
+      a.totals.engagement ? h('li', {}, `Strongest network: ${netInfo([...a.byNetwork].sort((x, y) => y.engagement / (y.posts || 1) - x.engagement / (x.posts || 1))[0].network).name} by engagement per post.`) : null,
       best ? h('li', {}, `Best time slot so far: ${WD[best.weekday]} ${String(best.hour).padStart(2, '0')}:00 (${a.tz}), averaging ${best.avg} engagements per post.`) : null,
-      a.top[0] ? h('li', {}, `Top post: “${a.top[0].body.slice(0, 90)}${a.top[0].body.length > 90 ? '…' : ''}” on ${netInfo(a.top[0].network).name} with ${eng(a.top[0])} engagements.`) : null),
+      a.top[0] && eng(a.top[0]) ? h('li', {}, `Top post: “${a.top[0].body.slice(0, 90)}${a.top[0].body.length > 90 ? '…' : ''}” on ${netInfo(a.top[0].network).name} with ${eng(a.top[0])} engagements.`) : null),
     h('h2', {}, 'By network'),
     a.byNetwork.length ? h('table', {}, h('tr', {}, ['Network', 'Posts', 'Likes', 'Reposts', 'Replies', 'Views', 'Eng./post'].map((c) => h('th', {}, c))),
       a.byNetwork.map((n) => h('tr', {}, h('td', {}, h('span', { class: 'row' }, netBadge(n.network), netInfo(n.network).name)), [n.posts, n.likes, n.reposts, n.replies, n.views || '—', (n.engagement / (n.posts || 1)).toFixed(1)].map((v) => h('td', {}, typeof v === 'number' ? fmtN(v) : v))))) : h('p', { class: 'muted' }, 'No published posts in this period.'),

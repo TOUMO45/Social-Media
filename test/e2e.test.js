@@ -140,6 +140,10 @@ test('scheduling: future post waits, then publishes when due; queue picks a slot
 });
 
 test('analytics: metrics refresh, followers, top posts, best times, CSV', async () => {
+  // Before any metrics come back, nothing has engagement: there is no "best time" to claim yet.
+  const pre = await api('GET', `/api/brands/${brandId}/analytics?days=30`);
+  assert.ok(pre.totals.posts > 0); assert.equal(pre.totals.engagement, 0);
+  assert.deepEqual(pre.bestTimes, [], 'slots with zero engagement are not best times');
   const r = await api('POST', `/api/brands/${brandId}/metrics/refresh`, {});
   assert.ok(r.results.every((x) => x.ok), JSON.stringify(r.results));
   const a = await api('GET', `/api/brands/${brandId}/analytics?days=30`);
